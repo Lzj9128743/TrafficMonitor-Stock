@@ -73,22 +73,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $notes = @"
-          ## TrafficMonitor 全球实时股票行情插件 $tag
-
-          ### 主要特性
-          - **全市场覆盖**：A股、港股、美股及全球主流指数（上证、恒生、纳指、日经225、韩国KOSPI、台湾加权、欧洲指数等），原样保留接口价格精度。
-          - **极简紧凑与零抖动**：支持双行双股滚动（高密度）、双行单股极窄滚动、单行紧凑滚动三种模式，稳定定宽不抖动，支持自定义右侧滚动进度条颜色与极简涨跌（省略 `%`）。
-          - **刷新时段策略**：支持「全天更新」与「仅 A 股开盘期间刷新」（休市保留收盘价零无效轮询）。
-          - **自定义预警闪烁**：支持每只标的单独配置价格上限/下限与涨跌幅上限/下限（步进 `0.5%`），达标任务栏高亮闪烁提醒。
-          - **现代设置界面**：内置静态链接 Edge WebView2 现代 Fluent 设置页（带可折叠任务栏实时预览、拖拽排序、回车在线搜股），并在缺少 Runtime 时自动回退至功能完全一致的 Win32 弹窗。
-
-          ### 安装说明
-          1. 根据你的 TrafficMonitor 主程序位数下载对应压缩包（`x64` 或 `x86`）。
-          2. 解压后将 `TrafficMonitorStock.dll` 放入 TrafficMonitor 安装目录下的 `plugins` 文件夹。
-          3. 重启 TrafficMonitor，在任务栏右键 **显示设置** 中勾选 **全球股票行情** 即可使用。
-          "@
+          $lines = @(
+            "## TrafficMonitor 全球实时股票行情插件 $tag"
+            ""
+            "### 主要特性"
+            "- **全市场覆盖**：A股、港股、美股及全球主流指数（上证、恒生、纳指、日经225、韩国KOSPI、台湾加权、欧洲指数等），原样保留接口价格精度。"
+            "- **极简紧凑与零抖动**：支持双行双股滚动（高密度）、双行单股极窄滚动、单行紧凑滚动三种模式，稳定定宽不抖动，支持自定义右侧滚动进度条颜色与极简涨跌（省略 ``%``）。"
+            "- **刷新时段策略**：支持「全天更新」与「仅 A 股开盘期间刷新」（休市保留收盘价零无效轮询）。"
+            "- **自定义预警闪烁**：支持每只标的单独配置价格上限/下限与涨跌幅上限/下限（步进 ``0.5%``），达标任务栏高亮闪烁提醒。"
+            "- **现代设置界面**：内置静态链接 Edge WebView2 现代 Fluent 设置页（带可折叠任务栏实时预览、拖拽排序、回车在线搜股），并在缺少 Runtime 时自动回退至功能完全一致的 Win32 弹窗。"
+            ""
+            "### 安装说明"
+            "1. 根据你的 TrafficMonitor 主程序位数下载对应压缩包（``x64`` 或 ``x86``）。"
+            "2. 解压后将 ``TrafficMonitorStock.dll`` 放入 TrafficMonitor 安装目录下的 ``plugins`` 文件夹。"
+            "3. 重启 TrafficMonitor，在任务栏右键 **显示设置** 中勾选 **全球股票行情** 即可使用。"
+          )
           $notesFile = Join-Path $env:TEMP "release_notes.md"
-          Set-Content -Path $notesFile -Value $notes -Encoding UTF8
+          Set-Content -Path $notesFile -Value ($lines -join "`n") -Encoding UTF8
           $files = Get-ChildItem -Path "artifacts" -File | ForEach-Object { $_.FullName }
           gh release create $tag @files --title "TrafficMonitorStock $tag" --notes-file $notesFile
