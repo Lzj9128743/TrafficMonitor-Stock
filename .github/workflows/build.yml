@@ -1,17 +1,25 @@
-name: Build TrafficMonitorStock Plugin
+name: Build and Release TrafficMonitorStock
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
     strategy:
       matrix:
-        arch: [ x64, Win32 ]
+        include:
+          - arch: x64
+            label: x64
+          - arch: Win32
+            label: x86
     steps:
       - uses: actions/checkout@v4
 
@@ -19,17 +27,68 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch_webview2.ps1
 
-      - name: Configure CMake (${{ matrix.arch }})
-        run: cmake -S . -B build-${{ matrix.arch }} -G "Visual Studio 17 2022" -A ${{ matrix.arch }}
+      - name: Configure CMake (${{ matrix.label }})
+        run: cmake -S . -B build-${{ matrix.label }} -G "Visual Studio 17 2022" -A ${{ matrix.arch }}
 
-      - name: Build Release (${{ matrix.arch }})
-        run: cmake --build build-${{ matrix.arch }} --config Release
+      - name: Build Release (${{ matrix.label }})
+        run: cmake --build build-${{ matrix.label }} --config Release --parallel
 
-      - name: Run Unit Tests (${{ matrix.arch }})
-        run: ctest --test-dir build-${{ matrix.arch }} -C Release --output-on-failure
+      - name: Run Unit Tests (${{ matrix.label }})
+        run: ctest --test-dir build-${{ matrix.label }} -C Release --output-on-failure
 
-      - name: Upload DLL Artifact (${{ matrix.arch }})
+      - name: Prepare Release Files (${{ matrix.label }})
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'dev' }
+          New-Item -ItemType Directory -Force -Path "release-out\pkg" | Out-Null
+          Copy-Item "build-${{ matrix.label }}\Release\TrafficMonitorStock.dll" "release-out\TrafficMonitorStock-${{ matrix.label }}.dll" -Force
+          Copy-Item "build-${{ matrix.label }}\Release\TrafficMonitorStock.dll" "release-out\pkg\TrafficMonitorStock.dll" -Force
+          Copy-Item "README.md" "release-out\pkg\README.md" -Force
+          Compress-Archive -Path "release-out\pkg\*" -DestinationPath "release-out\TrafficMonitorStock-$tag-${{ matrix.label }}.zip" -Force
+
+      - name: Upload Artifact (${{ matrix.label }})
         uses: actions/upload-artifact@v4
         with:
-          name: TrafficMonitorStock-${{ matrix.arch }}
-          path: build-${{ matrix.arch }}/Release/TrafficMonitorStock.dll
+          name: TrafficMonitorStock-${{ matrix.label }}
+          path: |
+            release-out/TrafficMonitorStock-${{ matrix.label }}.dll
+            release-out/TrafficMonitorStock-*-${{ matrix.label }}.zip
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $notes = @"
+          ## TrafficMonitor 全球实时股票行情插件 $tag
+
+          ### 主要特性
+          - **全市场覆盖**：A股、港股、美股及全球主流指数（上证、恒生、纳指、日经225、韩国KOSPI、台湾加权、欧洲指数等），原样保留接口价格精度。
+          - **极简紧凑与零抖动**：支持双行双股滚动（高密度）、双行单股极窄滚动、单行紧凑滚动三种模式，稳定定宽不抖动，支持自定义右侧滚动进度条颜色与极简涨跌（省略 `%`）。
+          - **刷新时段策略**：支持「全天更新」与「仅 A 股开盘期间刷新」（休市保留收盘价零无效轮询）。
+          - **自定义预警闪烁**：支持每只标的单独配置价格上限/下限与涨跌幅上限/下限（步进 `0.5%`），达标任务栏高亮闪烁提醒。
+          - **现代设置界面**：内置静态链接 Edge WebView2 现代 Fluent 设置页（带可折叠任务栏实时预览、拖拽排序、回车在线搜股），并在缺少 Runtime 时自动回退至功能完全一致的 Win32 弹窗。
+
+          ### 安装说明
+          1. 根据你的 TrafficMonitor 主程序位数下载对应压缩包（`x64` 或 `x86`）。
+          2. 解压后将 `TrafficMonitorStock.dll` 放入 TrafficMonitor 安装目录下的 `plugins` 文件夹。
+          3. 重启 TrafficMonitor，在任务栏右键 **显示设置** 中勾选 **全球股票行情** 即可使用。
+          "@
+          $notesFile = Join-Path $env:TEMP "release_notes.md"
+          Set-Content -Path $notesFile -Value $notes -Encoding UTF8
+          $files = Get-ChildItem -Path "artifacts" -File | ForEach-Object { $_.FullName }
+          gh release create $tag @files --title "TrafficMonitorStock $tag" --notes-file $notesFile
