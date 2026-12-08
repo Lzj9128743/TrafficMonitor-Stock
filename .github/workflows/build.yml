@@ -28,7 +28,7 @@ jobs:
         run: ./scripts/fetch_webview2.ps1
 
       - name: Configure CMake (${{ matrix.label }})
-        run: cmake -S . -B build-${{ matrix.label }} -G "Visual Studio 17 2022" -A ${{ matrix.arch }}
+        run: cmake -S . -B build-${{ matrix.label }} -A ${{ matrix.arch }}
 
       - name: Build Release (${{ matrix.label }})
         run: cmake --build build-${{ matrix.label }} --config Release --parallel
