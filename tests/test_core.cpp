@@ -155,38 +155,47 @@ void TestRotationDoubleAndSingleLine() {
     PluginConfig cfg;
     cfg.display_mode = DisplayMode::DoubleLineDual;
     cfg.rotate_interval_sec = 4;
+    // 3 支股票双行逐条滚动：(上证,通信) -> (通信,芯片) -> (芯片,上证) -> (上证,通信)
     cfg.watchlist = {
         {"1.000001", "上证", {}},
-        {"100.HSI",  "恒指", {}},
-        {"100.N225", "日经", {}},
-        {"100.KS11", "韩国", {}},
-        {"105.AAPL", "苹果", {}},
+        {"0.159500", "通信", {}},
+        {"0.159995", "芯片", {}},
     };
     svc.UpdateConfig(cfg, false);
 
-    // 初始第0页：展示2只（上证、恒指）
+    // 初始：(上证, 通信)
     auto snap = svc.GetRenderSnapshot();
     CHECK(snap.visible_items.size() == 2, "DoubleLineDual shows 2 items");
-    CHECK(snap.visible_items[0].quote.secid == "1.000001" && snap.visible_items[1].quote.secid == "100.HSI", "Page 0 items");
+    CHECK(snap.visible_items[0].quote.secid == "1.000001" && snap.visible_items[1].quote.secid == "0.159500", "Step 0: 上证, 通信");
 
-    // 滚动下一页：展示（日经、韩国）
+    // 第 1 次滚动：(通信, 芯片)
     svc.StepRotation(+1);
     snap = svc.GetRenderSnapshot();
-    CHECK(snap.visible_items[0].quote.secid == "100.N225" && snap.visible_items[1].quote.secid == "100.KS11", "Page 1 items");
+    CHECK(snap.visible_items[0].quote.secid == "0.159500" && snap.visible_items[1].quote.secid == "0.159995", "Step 1: 通信, 芯片");
 
-    // 滚动下一页：奇数尾页（苹果 + 循环补第0只上证，保证双行不空洞）
+    // 第 2 次滚动：(芯片, 上证)
     svc.StepRotation(+1);
     snap = svc.GetRenderSnapshot();
-    CHECK(snap.visible_items[0].quote.secid == "105.AAPL" && snap.visible_items[1].quote.secid == "1.000001", "Odd last page wraps cleanly");
+    CHECK(snap.visible_items[0].quote.secid == "0.159995" && snap.visible_items[1].quote.secid == "1.000001", "Step 2: 芯片, 上证");
 
-    // 切换为单行模式：只展示1只且按1步进
+    // 第 3 次滚动：回到 (上证, 通信)
+    svc.StepRotation(+1);
+    snap = svc.GetRenderSnapshot();
+    CHECK(snap.visible_items[0].quote.secid == "1.000001" && snap.visible_items[1].quote.secid == "0.159500", "Step 3 wraps to 上证, 通信");
+
+    // 向上回滚 1 条：回到 (芯片, 上证)
+    svc.StepRotation(-1);
+    snap = svc.GetRenderSnapshot();
+    CHECK(snap.visible_items[0].quote.secid == "0.159995" && snap.visible_items[1].quote.secid == "1.000001", "Step -1: 芯片, 上证");
+
+    // 切换为单行模式：只展示 1 只且按 1 步进
     cfg.display_mode = DisplayMode::SingleLine;
     svc.UpdateConfig(cfg, false);
     snap = svc.GetRenderSnapshot();
-    CHECK(snap.visible_items.size() == 1 && snap.visible_items[0].quote.secid == "1.000001", "SingleLine page 0");
+    CHECK(snap.visible_items.size() == 1 && snap.visible_items[0].quote.secid == "1.000001", "SingleLine step 0");
     svc.StepRotation(+1);
     snap = svc.GetRenderSnapshot();
-    CHECK(snap.visible_items.size() == 1 && snap.visible_items[0].quote.secid == "100.HSI", "SingleLine page 1");
+    CHECK(snap.visible_items.size() == 1 && snap.visible_items[0].quote.secid == "0.159500", "SingleLine step 1");
 }
 
 void TestAShareTradingSchedule() {

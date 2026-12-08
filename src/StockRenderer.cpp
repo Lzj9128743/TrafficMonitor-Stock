@@ -248,17 +248,16 @@ void DrawCompactLine(
 }
 
 void DrawScrollBar(CanvasAdapter& cv, int x, int y, int w, int h, const RenderSnapshot& snap, const Palette& pal) {
-    if (!ShouldShowScrollBar(snap) || h < 10) return;
-    const size_t step = (snap.display_mode == DisplayMode::DoubleLineDual) ? 2 : 1;
-    const size_t pages = std::max<size_t>(1, (snap.total_count + step - 1) / step);
-    const size_t cur_page = std::min(pages - 1, snap.page_index / step);
+    if (!ShouldShowScrollBar(snap) || h < 10 || snap.total_count <= 1) return;
+    const size_t total = snap.total_count;
+    const size_t cur = snap.page_index % total;
 
     int bar_x = x + w - kScrollBarWidth - kScrollBarRightMargin;
     int bar_y = y + 3;
     int bar_h = std::max(6, h - 6);
-    int thumb_h = std::min(bar_h, std::max(6, static_cast<int>(bar_h / pages)));
+    int thumb_h = std::min(bar_h, std::max(6, static_cast<int>(bar_h / total)));
     int travel = std::max(0, bar_h - thumb_h);
-    int thumb_y = bar_y + (pages > 1 ? static_cast<int>((travel * cur_page) / (pages - 1)) : 0);
+    int thumb_y = bar_y + static_cast<int>((travel * cur) / (total - 1));
 
     cv.FillRect(bar_x, bar_y, kScrollBarWidth, bar_h, pal.track_color, 160);
     cv.FillRect(bar_x, thumb_y, kScrollBarWidth, thumb_h, pal.thumb_color, 255);

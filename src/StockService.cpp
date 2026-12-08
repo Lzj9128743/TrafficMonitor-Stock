@@ -59,23 +59,17 @@ int StockService::GetPageStepLocked() const {
 
 void StockService::AdvanceRotationLocked(int delta) {
     const size_t n = config_.watchlist.size();
-    const int step = GetPageStepLocked();
-    if (n <= static_cast<size_t>(step)) {
+    const size_t visible_slots = static_cast<size_t>(GetPageStepLocked());
+    if (n <= visible_slots) {
         rotation_index_ = 0;
         return;
     }
+    // 无论单行还是双行模式，均按逐条（步长 1）循环滚动：
+    // 例如 3 支股 [上证, 通信, 芯片] 双行依次展示：(上证,通信) -> (通信,芯片) -> (芯片,上证)
     if (delta > 0) {
-        size_t next = rotation_index_ + static_cast<size_t>(step);
-        rotation_index_ = (next >= n) ? 0 : next;
+        rotation_index_ = (rotation_index_ + 1) % n;
     } else if (delta < 0) {
-        if (rotation_index_ == 0) {
-            size_t last_page = ((n - 1) / static_cast<size_t>(step)) * static_cast<size_t>(step);
-            rotation_index_ = last_page;
-        } else if (rotation_index_ <= static_cast<size_t>(step)) {
-            rotation_index_ = 0;
-        } else {
-            rotation_index_ -= static_cast<size_t>(step);
-        }
+        rotation_index_ = (rotation_index_ + n - 1) % n;
     }
 }
 
