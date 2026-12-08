@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>全球实时行情设置</title>
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --text: #0f172a;
+    --text-2: #475569;
+    --text-3: #94a3b8;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: rgba(37, 99, 235, 0.10);
+    --red: #dc2626;
+    --green: #16a34a;
+    --red-soft: rgba(220, 38, 38, 0.12);
+    --green-soft: rgba(22, 163, 74, 0.12);
+    --shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    --radius: 10px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161b;
+      --surface: #1e2128;
+      --surface-2: #252932;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --text: #f1f5f9;
+      --text-2: #94a3b8;
+      --text-3: #64748b;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --red: #ff6060;
+      --green: #48e084;
+      --red-soft: rgba(255, 96, 96, 0.16);
+      --green-soft: rgba(72, 224, 132, 0.16);
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--text);
+    user-select: none;
+    overflow: hidden;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  /* 顶部实时任务栏预览区（支持折叠关闭） */
+  .preview-header {
+    padding: 12px 18px 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .preview-header.collapsed {
+    padding: 6px 18px;
+  }
+  .preview-header.collapsed .preview-sub,
+  .preview-header.collapsed .preview-mock-controls,
+  .preview-header.collapsed .taskbar-mock {
+    display: none;
+  }
+  .preview-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .preview-title {
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .preview-sub {
+    font-size: 11px;
+    color: var(--text-2);
+  }
+  .preview-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .chip-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .chip-btn:hover { color: var(--text); border-color: var(--accent); }
+  .chip-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .taskbar-mock {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: #181a1f;
+    color: #f0f2f5;
+    min-height: 40px;
+    transition: background .2s, border-color .2s;
+  }
+  .taskbar-mock.light {
+    background: #e9eef5;
+    color: #181a1f;
+    border-color: rgba(15,23,42,0.12);
+  }
+  .tb-widget {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.28;
+    font-variant-numeric: tabular-nums;
+  }
+  .tb-rows {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .tb-row {
+    display: grid;
+    grid-template-columns: auto minmax(56px, auto) minmax(44px, auto);
+    column-gap: 7px;
+    align-items: center;
+    padding: 0 4px;
+    border-radius: 3px;
+    transition: background .18s, color .18s;
+  }
+  .tb-row.single-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 96px;
+  }
+  .tb-stack-top, .tb-stack-bot {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tb-name { color: #d6dae2; white-space: nowrap; }
+  .taskbar-mock.light .tb-name { color: #383e48; }
+  .tb-price { text-align: right; color: #f6f8fc; font-weight: 500; white-space: nowrap; }
+  .taskbar-mock.light .tb-price { color: #14161a; }
+  .tb-pct { text-align: right; font-weight: 600; white-space: nowrap; }
+  .tb-idx { font-size: 10px; color: #9ea4b0; }
+  .tb-up-cn { color: #ff6060; }
+  .tb-dn-cn { color: #48e084; }
+  .taskbar-mock.light .tb-up-cn { color: #d62626; }
+  .taskbar-mock.light .tb-dn-cn { color: #129444; }
+  .tb-up-intl { color: #48e084; }
+  .tb-dn-intl { color: #ff6060; }
+  .taskbar-mock.light .tb-up-intl { color: #129444; }
+  .taskbar-mock.light .tb-dn-intl { color: #d62626; }
+  .tb-flash-up { background: rgba(205, 42, 42, 0.92) !important; }
+  .tb-flash-dn { background: rgba(22, 138, 72, 0.92) !important; }
+  .tb-flash-up *, .tb-flash-dn * { color: #ffffff !important; }
+  .tb-scrollbar {
+    width: 3px;
+    border-radius: 2px;
+    background: rgba(118, 126, 142, 0.55);
+    position: relative;
+    margin: 2px 0 2px 2px;
+  }
+  .tb-scrollbar-thumb {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 38%;
+    border-radius: 2px;
+    background: #60b8ff;
+  }
+  .taskbar-mock.light .tb-scrollbar-thumb { background: #2563eb; }
+
+  /* 主体两栏布局 */
+  .main {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1.38fr 1fr;
+    gap: 14px;
+    padding: 14px 18px;
+    overflow: hidden;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .panel-head {
+    padding: 11px 14px 9px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .panel-title { font-weight: 600; font-size: 13px; }
+  .panel-count { font-size: 11px; color: var(--text-2); }
+
+  /* 搜索框 */
+  .search-wrap {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    position: relative;
+    flex-shrink: 0;
+  }
+  .search-row {
+    display: flex;
+    gap: 6px;
+  }
+  .input {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 7px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all .15s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+  .btn-danger:hover { border-color: var(--red); color: var(--red); }
+
+  .search-dropdown {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 46px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+    max-height: 220px;
+    overflow-y: auto;
+    z-index: 30;
+    display: none;
+  }
+  .search-dropdown.open { display: block; }
+  .search-item {
+    padding: 7px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--border);
+  }
+  .search-item:last-child { border-bottom: none; }
+  .search-item:hover { background: var(--accent-soft); }
+  .search-item-info { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .search-item-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .tag-alert {
+    background: var(--red-soft);
+    border-color: transparent;
+    color: var(--red);
+    font-weight: 600;
+  }
+
+  /* 自选列表卡片 */
+  .watch-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .watch-card {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 8px;
+    transition: border-color .15s, background .15s;
+  }
+  .watch-card.dragging { opacity: 0.45; }
+  .watch-card.drag-over { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .watch-card.expanded { border-color: var(--accent); background: var(--surface); }
+
+  .watch-row {
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .watch-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .drag-handle {
+    color: var(--text-3);
+    cursor: grab;
+    font-size: 13px;
+    padding: 0 2px;
+  }
+  .watch-title-box { min-width: 0; }
+  .watch-name {
+    font-weight: 600;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .watch-code { font-size: 11px; color: var(--text-3); font-family: Consolas, monospace; }
+  .watch-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .quote-pill {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+  }
+  .quote-price { font-size: 12.5px; font-weight: 600; }
+  .quote-pct { font-size: 11px; font-weight: 600; }
+  .c-up { color: var(--red); }
+  .c-dn { color: var(--green); }
+  .c-flat { color: var(--text-2); }
+
+  .icon-actions { display: flex; align-items: center; gap: 4px; }
+  .alert-toggle-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text-2);
+    border-radius: 5px;
+    padding: 3px 7px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all .15s;
+  }
+  .alert-toggle-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .alert-toggle-btn.has-rule {
+    background: var(--red-soft);
+    border-color: transparent;
+    color: var(--red);
+    font-weight: 600;
+  }
+  .alert-toggle-btn.open {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+  }
+  .icon-btn:hover { background: var(--border); color: var(--text); }
+  .icon-btn.del:hover { background: var(--red-soft); color: var(--red); }
+
+  /* 展开的预警与简称编辑器 */
+  .watch-editor {
+    padding: 10px 12px 12px;
+    border-top: 1px dashed var(--border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--surface);
+    border-radius: 0 0 8px 8px;
+  }
+  .editor-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .field label { font-size: 11px; color: var(--text-2); }
+  .editor-top {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  /* 右侧全局设置区 */
+  .settings-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sec-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-bottom: 5px;
+  }
+
+  /* 模式选择卡片 */
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+  }
+  .mode-card {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    border-radius: 8px;
+    padding: 8px 6px;
+    cursor: pointer;
+    text-align: center;
+    transition: all .15s;
+  }
+  .mode-card:hover { border-color: var(--accent); }
+  .mode-card.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .mode-thumb {
+    height: 24px;
+    margin-bottom: 5px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 3px;
+  }
+  .mode-bar {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--text-3);
+    opacity: .65;
+  }
+  .mode-card.active .mode-bar { background: var(--accent); opacity: 1; }
+  .mode-name { font-size: 11.5px; font-weight: 600; }
+  .mode-desc { font-size: 10px; color: var(--text-2); margin-top: 2px; }
+
+  /* 分段选择器 */
+  .segment {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    font-weight: 500;
+    transition: all .15s;
+  }
+  .seg-btn.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.12);
+    font-weight: 600;
+  }
+
+  /* 开关行 */
+  .toggle-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .toggle-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .toggle-title { font-size: 12.5px; font-weight: 500; }
+  .toggle-desc { font-size: 11px; color: var(--text-2); margin-top: 1px; }
+
+  .switch {
+    position: relative;
+    width: 36px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute;
+    inset: 0;
+    background: var(--border-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background .18s;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    left: 3px;
+    top: 3px;
+    background: #fff;
+    border-radius: 50%;
+    transition: transform .18s;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider::before { transform: translateX(16px); }
+
+  .color-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .swatches {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .swatch {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+    transition: transform .12s, border-color .12s;
+  }
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active { border-color: var(--text); box-shadow: 0 0 0 1px var(--surface); }
+  .swatch-auto {
+    width: auto;
+    border-radius: 10px;
+    padding: 0 7px;
+    font-size: 10.5px;
+    line-height: 14px;
+    background: var(--surface);
+    color: var(--text-2);
+    border: 1px solid var(--border-strong);
+  }
+  .swatch-auto.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+  .color-picker-btn {
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .num-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  /* 底部按钮栏 */
+  .footer {
+    padding: 10px 18px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .footer-tip { font-size: 11.5px; color: var(--text-2); }
+  .footer-btns { display: flex; gap: 8px; }
+
+  /* 自定义细滚动条 */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 顶部实时任务栏预览（可关闭/展开） -->
+  <div class="preview-header" id="previewHeader">
+    <div class="preview-meta">
+      <div class="preview-title">
+        <span>任务栏实时预览</span>
+        <div class="preview-controls preview-mock-controls">
+          <button class="chip-btn active" id="btnPrevDark">深色栏</button>
+          <button class="chip-btn" id="btnPrevLight">浅色栏</button>
+          <button class="chip-btn" id="btnPrevFlash">模拟预警闪烁</button>
+        </div>
+        <button class="chip-btn" id="btnTogglePreview">关闭预览</button>
+      </div>
+      <div class="preview-sub">保留接口原始价格小数 · 稳定定宽零抖动 · 滚轮可手动切股</div>
+    </div>
+    <div class="taskbar-mock" id="taskbarMock">
+      <div class="tb-widget" id="tbWidget"></div>
+    </div>
+  </div>
+
+  <!-- 主体 -->
+  <div class="main">
+    <!-- 左栏：自选股管理 -->
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">自选股与全球指数（可拖拽排序）</span>
+        <span class="panel-count" id="watchCount">共 0 只</span>
+      </div>
+      <div class="search-wrap">
+        <div class="search-row">
+          <input class="input" id="searchInput" placeholder="输入名称、拼音或代码（如 茅台 / NVDA / 日经 / sh600519），回车搜索" />
+          <button class="btn btn-primary" id="btnSearch">搜索</button>
+        </div>
+        <div class="search-dropdown" id="searchDropdown"></div>
+      </div>
+      <div class="watch-list" id="watchList"></div>
+    </div>
+
+    <!-- 右栏：全局显示与预警开关 -->
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">显示样式与全局设置</span>
+      </div>
+      <div class="settings-scroll">
+        <div>
+          <div class="sec-label">任务栏紧凑模式</div>
+          <div class="mode-grid" id="modeGrid">
+            <div class="mode-card" data-mode="0">
+              <div class="mode-thumb">
+                <div class="mode-bar" style="width:42px"></div>
+                <div class="mode-bar" style="width:42px"></div>
+              </div>
+              <div class="mode-name">双行双股</div>
+              <div class="mode-desc">高密度滚动</div>
+            </div>
+            <div class="mode-card" data-mode="1">
+              <div class="mode-thumb">
+                <div class="mode-bar" style="width:24px"></div>
+                <div class="mode-bar" style="width:32px"></div>
+              </div>
+              <div class="mode-name">双行单股</div>
+              <div class="mode-desc">横向极窄</div>
+            </div>
+            <div class="mode-card" data-mode="2">
+              <div class="mode-thumb">
+                <div class="mode-bar" style="width:44px"></div>
+              </div>
+              <div class="mode-name">单行紧凑</div>
+              <div class="mode-desc">经典轮播</div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-label">涨跌配色方案</div>
+          <div class="segment" id="colorSegment">
+            <button class="seg-btn" data-scheme="0">中式（红涨绿跌）</button>
+            <button class="seg-btn" data-scheme="1">国际（绿涨红跌）</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-label">刷新时段策略</div>
+          <div class="segment" id="scheduleSegment">
+            <button class="seg-btn" data-schedule="0">全天更新</button>
+            <button class="seg-btn" data-schedule="1">仅A股开盘刷新</button>
+          </div>
+          <div class="toggle-desc" style="margin-top:5px">仅A股开盘模式在工作日 09:15-11:32 / 12:58-15:05 轮询，休市保留收盘价</div>
+        </div>
+
+        <div>
+          <div class="sec-label">更新与滚动节拍</div>
+          <div class="num-grid">
+            <div class="field">
+              <label>行情刷新间隔（3~60 秒）</label>
+              <input class="input" type="number" min="3" max="60" id="refreshSec" />
+            </div>
+            <div class="field">
+              <label>多股滚动间隔（2~60 秒）</label>
+              <input class="input" type="number" min="2" max="60" id="rotateSec" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-label">预警闪烁与紧凑增强</div>
+          <div class="toggle-list">
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">开启预警闪烁提醒</div>
+                <div class="toggle-desc">达到任意标的的价格或涨跌幅阈值时高亮闪烁</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkAlertFlash" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">极简涨跌（省略 % 符号）</div>
+                <div class="toggle-desc">显示如 +0.58 / -0.45，进一步节省横向空间</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkCompactPct" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">显示右侧滚动进度条</div>
+                <div class="toggle-desc">多只股票轮播时在右侧指示当前页码位置</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkScrollBar" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="color-row" id="scrollColorRow">
+              <div class="toggle-title" style="font-size:12px">进度条颜色</div>
+              <div class="swatches" id="scrollSwatches">
+                <button class="swatch swatch-auto" data-color="" title="跟随系统主题色">跟随系统</button>
+                <button class="swatch" data-color="#C8D0DC" style="background:#C8D0DC" title="极简灰白"></button>
+                <button class="swatch" data-color="#60B8FF" style="background:#60B8FF" title="科技蓝"></button>
+                <button class="swatch" data-color="#34D399" style="background:#34D399" title="翡翠绿"></button>
+                <button class="swatch" data-color="#F59E0B" style="background:#F59E0B" title="琥珀橙"></button>
+                <button class="swatch" data-color="#F43F5E" style="background:#F43F5E" title="珊瑚红"></button>
+                <input type="color" class="color-picker-btn" id="scrollColorPicker" title="自定义任意颜色" value="#60B8FF" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部栏 -->
+  <div class="footer">
+    <button class="btn" id="btnReset">恢复默认列表</button>
+    <div class="footer-tip">提示：点击左侧任意标的展开设置简称与价格/涨跌幅预警阈值</div>
+    <div class="footer-btns">
+      <button class="btn" id="btnCancel">取消</button>
+      <button class="btn btn-primary" id="btnSave">保存并应用</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const state = {
+    config: {
+      watchlist: [],
+      display_mode: 0,
+      color_scheme: 0,
+      refresh_schedule: 0,
+      refresh_interval_sec: 5,
+      rotate_interval_sec: 4,
+      alert_flash_enabled: true,
+      pause_rotation: false,
+      compact_percent: false,
+      show_scroll_bar: true,
+      scroll_bar_color: '',
+      hide_preview: false
+    },
+    quotes: {},          // secid -> { name, price_text, price, change_pct, valid, alert_triggered, alert_reason }
+    expandedIndex: -1,
+    previewDark: true,
+    previewFlashDemo: false,
+    flashPhase: false,
+    dragFrom: -1,
+    searchReqSeq: 0
+  };
+
+  function postHost(payload) {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(payload);
+    }
+  }
+
+  function fmtPct(pct, omitSign) {
+    const suf = omitSign ? '' : '%';
+    if (pct > 0.0001) return '+' + pct.toFixed(2) + suf;
+    if (pct < -0.0001) return pct.toFixed(2) + suf;
+    return '0.00' + suf;
+  }
+
+  function shortName(item, q) {
+    const raw = (item.alias && item.alias.trim()) || (q && q.name) || item.secid;
+    return Array.from(raw).slice(0, 5).join('');
+  }
+
+  function hasAlertRule(item) {
+    const a = item.alert;
+    if (!a || !a.enabled) return false;
+    return a.price_high != null || a.price_low != null || a.change_pct_high != null || a.change_pct_low != null;
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function renderPreview() {
+    const mock = document.getElementById('taskbarMock');
+    const widget = document.getElementById('tbWidget');
+    mock.classList.toggle('light', !state.previewDark);
+
+    const list = state.config.watchlist;
+    if (!list.length) {
+      widget.innerHTML = '<div style="font-size:11px;opacity:.7;padding:4px">请添加自选股</div>';
+      return;
+    }
+
+    const mode = state.config.display_mode;
+    const isCn = state.config.color_scheme === 0;
+    const omit = state.config.compact_percent;
+    const flashOn = state.config.alert_flash_enabled && state.previewFlashDemo && state.flashPhase;
+
+    const getSample = (idx) => {
+      const item = list[idx % list.length];
+      const q = state.quotes[item.secid];
+      const priceText = (q && q.valid && q.price_text) ? q.price_text : (idx === 0 ? '3621.51' : '59357.21');
+      const pct = (q && q.valid) ? q.change_pct : (idx === 0 ? 0.58 : -0.45);
+      return { name: shortName(item, q), priceText, pct };
+    };
+
+    const pctClass = (pct) => {
+      if (pct > 0.0001) return isCn ? 'tb-up-cn' : 'tb-up-intl';
+      if (pct < -0.0001) return isCn ? 'tb-dn-cn' : 'tb-dn-intl';
+      return '';
+    };
+
+    let rowsHtml = '';
+    if (mode === 0) {
+      const count = Math.min(2, list.length);
+      for (let i = 0; i < count; i++) {
+        const s = getSample(i);
+        const fcls = (i === 0 && flashOn) ? (isCn ? 'tb-flash-up' : 'tb-flash-dn') : '';
+        rowsHtml += `
+          <div class="tb-row ${fcls}">
+            <span class="tb-name">${escapeHtml(s.name)}</span>
+            <span class="tb-price">${escapeHtml(s.priceText)}</span>
+            <span class="tb-pct ${pctClass(s.pct)}">${escapeHtml(fmtPct(s.pct, omit))}</span>
+          </div>`;
+      }
+    } else if (mode === 1) {
+      const s = getSample(0);
+      const fcls = flashOn ? (isCn ? 'tb-flash-up' : 'tb-flash-dn') : '';
+      rowsHtml = `
+        <div class="tb-row single-stack ${fcls}">
+          <div class="tb-stack-top">
+            <span class="tb-name">${escapeHtml(s.name)}</span>
+            ${list.length > 1 ? `<span class="tb-idx">1/${list.length}</span>` : ''}
+          </div>
+          <div class="tb-stack-bot">
+            <span class="tb-price">${escapeHtml(s.priceText)}</span>
+            <span class="tb-pct ${pctClass(s.pct)}">${escapeHtml(fmtPct(s.pct, omit))}</span>
+          </div>
+        </div>`;
+    } else {
+      const s = getSample(0);
+      const fcls = flashOn ? (isCn ? 'tb-flash-up' : 'tb-flash-dn') : '';
+      rowsHtml = `
+        <div class="tb-row ${fcls}">
+          <span class="tb-name">${escapeHtml(s.name)}</span>
+          <span class="tb-price">${escapeHtml(s.priceText)}</span>
+          <span class="tb-pct ${pctClass(s.pct)}">${escapeHtml(fmtPct(s.pct, omit))}</span>
+        </div>`;
+    }
+
+    const pageSize = mode === 0 ? 2 : 1;
+    const showBar = state.config.show_scroll_bar && list.length > pageSize;
+    const thumbStyle = state.config.scroll_bar_color ? `style="background:${escapeHtml(state.config.scroll_bar_color)}"` : '';
+    widget.innerHTML = `<div class="tb-rows">${rowsHtml}</div>` +
+      (showBar ? `<div class="tb-scrollbar"><div class="tb-scrollbar-thumb" ${thumbStyle}></div></div>` : '');
+  }
+
+  function renderGlobalControls() {
+    document.querySelectorAll('#modeGrid .mode-card').forEach(el => {
+      el.classList.toggle('active', Number(el.dataset.mode) === state.config.display_mode);
+    });
+    document.querySelectorAll('#colorSegment .seg-btn').forEach(el => {
+      el.classList.toggle('active', Number(el.dataset.scheme) === state.config.color_scheme);
+    });
+    document.querySelectorAll('#scheduleSegment .seg-btn').forEach(el => {
+      el.classList.toggle('active', Number(el.dataset.schedule) === (state.config.refresh_schedule || 0));
+    });
+    document.getElementById('refreshSec').value = state.config.refresh_interval_sec;
+    document.getElementById('rotateSec').value = state.config.rotate_interval_sec;
+    document.getElementById('chkAlertFlash').checked = !!state.config.alert_flash_enabled;
+    document.getElementById('chkCompactPct').checked = !!state.config.compact_percent;
+    document.getElementById('chkScrollBar').checked = !!state.config.show_scroll_bar;
+    const curCol = (state.config.scroll_bar_color || '').toUpperCase();
+    document.querySelectorAll('#scrollSwatches .swatch').forEach(el => {
+      el.classList.toggle('active', (el.dataset.color || '').toUpperCase() === curCol);
+    });
+    if (/^#[0-9A-F]{6}$/.test(curCol)) {
+      document.getElementById('scrollColorPicker').value = curCol;
+    }
+    document.getElementById('scrollColorRow').style.opacity = state.config.show_scroll_bar ? '1' : '0.45';
+  }
+
+  function renderWatchList() {
+    const container = document.getElementById('watchList');
+    const list = state.config.watchlist;
+    document.getElementById('watchCount').textContent = `共 ${list.length} 只`;
+
+    if (!list.length) {
+      container.innerHTML = '<div style="text-align:center;padding:36px 12px;color:var(--text-3)">暂无自选标的，请在上方搜索添加</div>';
+      return;
+    }
+
+    const isCn = state.config.color_scheme === 0;
+    container.innerHTML = list.map((item, idx) => {
+      const q = state.quotes[item.secid];
+      const expanded = idx === state.expandedIndex;
+      const displayName = (item.alias && item.alias.trim()) || (q && q.name) || item.secid;
+      const fullName = (q && q.name && q.name !== displayName) ? ` · ${q.name}` : '';
+      const hasRule = hasAlertRule(item);
+
+      let priceHtml = '<div class="quote-pill"><div class="quote-price c-flat">--</div></div>';
+      if (q && q.valid) {
+        const cls = q.change_pct > 0.0001 ? (isCn ? 'c-up' : 'c-dn')
+                  : q.change_pct < -0.0001 ? (isCn ? 'c-dn' : 'c-up') : 'c-flat';
+        priceHtml = `
+          <div class="quote-pill">
+            <div class="quote-price">${escapeHtml(q.price_text || String(q.price))}</div>
+            <div class="quote-pct ${cls}">${escapeHtml(fmtPct(q.change_pct, false))}</div>
+          </div>`;
+      }
+
+      const a = item.alert || { enabled: true };
+      const editorHtml = expanded ? `
+        <div class="watch-editor" onclick="event.stopPropagation()">
+          <div class="editor-top">
+            <div class="field" style="flex:1">
+              <label>任务栏显示简称（建议 2~4 字更紧凑）</label>
+              <input class="input" data-edit="alias" data-idx="${idx}" value="${escapeHtml(item.alias || '')}" placeholder="留空则使用官方名称" />
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding-bottom:4px">
+              <span style="font-size:12px;color:var(--text-2)">启用预警</span>
+              <label class="switch">
+                <input type="checkbox" data-edit="alert_enabled" data-idx="${idx}" ${a.enabled !== false ? 'checked' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+          <div class="editor-grid">
+            <div class="field">
+              <label>价格上限 ≥ ${q && q.valid ? `(现价 ${escapeHtml(q.price_text)})` : ''}</label>
+              <input class="input" type="number" step="any" data-edit="price_high" data-idx="${idx}" value="${a.price_high ?? ''}" placeholder="留空不限制" />
+            </div>
+            <div class="field">
+              <label>价格下限 ≤</label>
+              <input class="input" type="number" step="any" data-edit="price_low" data-idx="${idx}" value="${a.price_low ?? ''}" placeholder="留空不限制" />
+            </div>
+            <div class="field">
+              <label>涨幅(%) ≥（步进 0.5，如 3 表示 +3%）</label>
+              <input class="input" type="number" step="0.5" data-edit="change_pct_high" data-idx="${idx}" value="${a.change_pct_high ?? ''}" placeholder="留空不限制" />
+            </div>
+            <div class="field">
+              <label>跌幅(%) ≤（步进 0.5，如 -3 表示 -3%）</label>
+              <input class="input" type="number" step="0.5" data-edit="change_pct_low" data-idx="${idx}" value="${a.change_pct_low ?? ''}" placeholder="留空不限制" />
+            </div>
+          </div>
+        </div>` : '';
+
+      return `
+        <div class="watch-card ${expanded ? 'expanded' : ''}" draggable="true" data-idx="${idx}">
+          <div class="watch-row" data-toggle="${idx}">
+            <div class="watch-left">
+              <span class="drag-handle" title="拖拽排序">⋮⋮</span>
+              <div class="watch-title-box">
+                <div class="watch-name">
+                  <span>${escapeHtml(displayName)}</span>
+                  ${hasRule ? '<span class="tag tag-alert">预警</span>' : ''}
+                </div>
+                <div class="watch-code">${escapeHtml(item.secid)}${escapeHtml(fullName)}</div>
+              </div>
+            </div>
+            <div class="watch-right">
+              ${priceHtml}
+              <div class="icon-actions" onclick="event.stopPropagation()">
+                <button class="alert-toggle-btn ${hasRule ? 'has-rule' : ''} ${expanded ? 'open' : ''}" data-toggle-btn="${idx}" title="展开或收起简称与预警阈值设置">${expanded ? '收起 ▴' : (hasRule ? '预警中 ▾' : '预警 ▾')}</button>
+                <button class="icon-btn" data-move="-1" data-idx="${idx}" title="上移">↑</button>
+                <button class="icon-btn" data-move="1" data-idx="${idx}" title="下移">↓</button>
+                <button class="icon-btn del" data-del="${idx}" title="删除">✕</button>
+              </div>
+            </div>
+          </div>
+          ${editorHtml}
+        </div>`;
+    }).join('');
+
+    bindWatchListEvents();
+  }
+
+  function bindWatchListEvents() {
+    const container = document.getElementById('watchList');
+
+    container.querySelectorAll('[data-toggle], [data-toggle-btn]').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset.toggle ?? el.dataset.toggleBtn);
+        state.expandedIndex = (state.expandedIndex === idx) ? -1 : idx;
+        renderWatchList();
+      });
+    });
+
+    container.querySelectorAll('[data-move]').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset.idx);
+        const dir = Number(el.dataset.move);
+        const next = idx + dir;
+        if (next < 0 || next >= state.config.watchlist.length) return;
+        const arr = state.config.watchlist;
+        [arr[idx], arr[next]] = [arr[next], arr[idx]];
+        if (state.expandedIndex === idx) state.expandedIndex = next;
+        else if (state.expandedIndex === next) state.expandedIndex = idx;
+        renderWatchList();
+        renderPreview();
+      });
+    });
+
+    container.querySelectorAll('[data-del]').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset.del);
+        state.config.watchlist.splice(idx, 1);
+        if (state.expandedIndex === idx) state.expandedIndex = -1;
+        else if (state.expandedIndex > idx) state.expandedIndex--;
+        renderWatchList();
+        renderPreview();
+      });
+    });
+
+    container.querySelectorAll('[data-edit]').forEach(el => {
+      const evt = el.type === 'checkbox' ? 'change' : 'input';
+      el.addEventListener(evt, () => {
+        const idx = Number(el.dataset.idx);
+        const field = el.dataset.edit;
+        const item = state.config.watchlist[idx];
+        if (!item) return;
+        if (!item.alert) item.alert = { enabled: true };
+
+        if (field === 'alias') {
+          item.alias = el.value;
+          renderPreview();
+          return;
+        }
+        if (field === 'alert_enabled') {
+          item.alert.enabled = el.checked;
+          return;
+        }
+        const raw = el.value.trim();
+        if (raw === '') {
+          delete item.alert[field];
+        } else {
+          let num = Number(raw);
+          if (!Number.isNaN(num)) {
+            if (field === 'change_pct_low' && num > 0) num = -num;
+            item.alert[field] = num;
+          }
+        }
+      });
+    });
+
+    // 拖拽排序
+    container.querySelectorAll('.watch-card').forEach(card => {
+      card.addEventListener('dragstart', () => {
+        state.dragFrom = Number(card.dataset.idx);
+        card.classList.add('dragging');
+      });
+      card.addEventListener('dragend', () => {
+        card.classList.remove('dragging');
+        container.querySelectorAll('.watch-card').forEach(c => c.classList.remove('drag-over'));
+      });
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        card.classList.add('drag-over');
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const to = Number(card.dataset.idx);
+        if (state.dragFrom >= 0 && state.dragFrom !== to) {
+          const [moved] = state.config.watchlist.splice(state.dragFrom, 1);
+          state.config.watchlist.splice(to, 0, moved);
+          state.expandedIndex = -1;
+          renderWatchList();
+          renderPreview();
+        }
+        state.dragFrom = -1;
+      });
+    });
+  }
+
+  function renderSearchDropdown(items) {
+    const dd = document.getElementById('searchDropdown');
+    if (!items || !items.length) {
+      dd.innerHTML = '<div style="padding:10px 12px;color:var(--text-3);font-size:12px">未找到匹配标的</div>';
+      dd.classList.add('open');
+      return;
+    }
+    dd.innerHTML = items.map((c, i) => `
+      <div class="search-item" data-pick="${i}">
+        <div class="search-item-info">
+          <span class="search-item-name">${escapeHtml(c.name)}</span>
+          <span class="tag">${escapeHtml(c.secid)}</span>
+          ${c.market_type ? `<span class="tag">${escapeHtml(c.market_type)}</span>` : ''}
+        </div>
+        <button class="btn btn-primary" style="padding:3px 9px;font-size:11px">+ 添加</button>
+      </div>`).join('');
+    dd.classList.add('open');
+
+    dd.querySelectorAll('[data-pick]').forEach(el => {
+      el.addEventListener('click', () => {
+        const c = items[Number(el.dataset.pick)];
+        if (!c) return;
+        if (!state.config.watchlist.some(w => w.secid === c.secid)) {
+          const alias = Array.from(c.name).slice(0, 4).join('');
+          state.config.watchlist.push({ secid: c.secid, alias, alert: { enabled: true } });
+          state.expandedIndex = state.config.watchlist.length - 1;
+          renderWatchList();
+          renderPreview();
+        }
+        dd.classList.remove('open');
+        document.getElementById('searchInput').value = '';
+      });
+    });
+  }
+
+  function triggerSearch() {
+    const kw = document.getElementById('searchInput').value.trim();
+    const dd = document.getElementById('searchDropdown');
+    if (!kw) { dd.classList.remove('open'); return; }
+    dd.innerHTML = '<div style="padding:10px 12px;color:var(--text-2);font-size:12px">正在搜索...</div>';
+    dd.classList.add('open');
+    postHost({ type: 'search', reqId: ++state.searchReqSeq, keyword: kw });
+  }
+
+  // 绑定固定 UI 事件
+  document.getElementById('btnSearch').addEventListener('click', triggerSearch);
+  document.getElementById('searchInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); triggerSearch(); }
+    if (e.key === 'Escape') document.getElementById('searchDropdown').classList.remove('open');
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-wrap')) {
+      document.getElementById('searchDropdown').classList.remove('open');
+    }
+  });
+
+  document.querySelectorAll('#modeGrid .mode-card').forEach(el => {
+    el.addEventListener('click', () => {
+      state.config.display_mode = Number(el.dataset.mode);
+      renderGlobalControls();
+      renderPreview();
+    });
+  });
+
+  document.querySelectorAll('#colorSegment .seg-btn').forEach(el => {
+    el.addEventListener('click', () => {
+      state.config.color_scheme = Number(el.dataset.scheme);
+      renderGlobalControls();
+      renderWatchList();
+      renderPreview();
+    });
+  });
+
+  document.querySelectorAll('#scheduleSegment .seg-btn').forEach(el => {
+    el.addEventListener('click', () => {
+      state.config.refresh_schedule = Number(el.dataset.schedule);
+      renderGlobalControls();
+    });
+  });
+
+  document.getElementById('refreshSec').addEventListener('change', (e) => {
+    state.config.refresh_interval_sec = Math.max(3, Math.min(60, Number(e.target.value) || 5));
+    e.target.value = state.config.refresh_interval_sec;
+  });
+  document.getElementById('rotateSec').addEventListener('change', (e) => {
+    state.config.rotate_interval_sec = Math.max(2, Math.min(60, Number(e.target.value) || 4));
+    e.target.value = state.config.rotate_interval_sec;
+  });
+  document.getElementById('chkAlertFlash').addEventListener('change', (e) => {
+    state.config.alert_flash_enabled = e.target.checked;
+    renderPreview();
+  });
+  document.getElementById('chkCompactPct').addEventListener('change', (e) => {
+    state.config.compact_percent = e.target.checked;
+    renderPreview();
+  });
+  document.getElementById('chkScrollBar').addEventListener('change', (e) => {
+    state.config.show_scroll_bar = e.target.checked;
+    renderGlobalControls();
+    renderPreview();
+  });
+  document.querySelectorAll('#scrollSwatches .swatch').forEach(el => {
+    el.addEventListener('click', () => {
+      state.config.scroll_bar_color = el.dataset.color || '';
+      renderGlobalControls();
+      renderPreview();
+    });
+  });
+  document.getElementById('scrollColorPicker').addEventListener('input', (e) => {
+    state.config.scroll_bar_color = (e.target.value || '').toUpperCase();
+    renderGlobalControls();
+    renderPreview();
+  });
+
+  document.getElementById('btnPrevDark').addEventListener('click', () => {
+    state.previewDark = true;
+    document.getElementById('btnPrevDark').classList.add('active');
+    document.getElementById('btnPrevLight').classList.remove('active');
+    renderPreview();
+  });
+  document.getElementById('btnPrevLight').addEventListener('click', () => {
+    state.previewDark = false;
+    document.getElementById('btnPrevLight').classList.add('active');
+    document.getElementById('btnPrevDark').classList.remove('active');
+    renderPreview();
+  });
+  function applyPreviewCollapseState() {
+    const hdr = document.getElementById('previewHeader');
+    const btn = document.getElementById('btnTogglePreview');
+    const collapsed = !!state.config.hide_preview;
+    hdr.classList.toggle('collapsed', collapsed);
+    btn.textContent = collapsed ? '展开预览 ▾' : '关闭预览';
+  }
+
+  document.getElementById('btnTogglePreview').addEventListener('click', () => {
+    state.config.hide_preview = !state.config.hide_preview;
+    applyPreviewCollapseState();
+  });
+  applyPreviewCollapseState();
+
+  document.getElementById('btnPrevFlash').addEventListener('click', (e) => {
+    state.previewFlashDemo = !state.previewFlashDemo;
+    e.currentTarget.classList.toggle('active', state.previewFlashDemo);
+    renderPreview();
+  });
+
+  document.getElementById('btnReset').addEventListener('click', () => postHost({ type: 'resetDefault' }));
+  document.getElementById('btnCancel').addEventListener('click', () => postHost({ type: 'cancel' }));
+  document.getElementById('btnSave').addEventListener('click', () => postHost({ type: 'save', config: state.config }));
+
+  setInterval(() => {
+    if (state.previewFlashDemo && state.config.alert_flash_enabled) {
+      state.flashPhase = !state.flashPhase;
+      renderPreview();
+    }
+  }, 600);
+
+  // 接收 C++ 宿主消息
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || !msg.type) return;
+      if (msg.type === 'init') {
+        state.config = msg.config || state.config;
+        state.quotes = msg.quotes || {};
+        state.expandedIndex = -1;
+        applyPreviewCollapseState();
+        renderGlobalControls();
+        renderWatchList();
+        renderPreview();
+      } else if (msg.type === 'defaultConfig') {
+        state.config.watchlist = msg.watchlist || [];
+        state.expandedIndex = -1;
+        renderWatchList();
+        renderPreview();
+      } else if (msg.type === 'searchResult') {
+        if (msg.reqId === state.searchReqSeq) {
+          renderSearchDropdown(msg.items || []);
+        }
+      }
+    });
+  }
+
+  postHost({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

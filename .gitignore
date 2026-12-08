@@ -1,0 +1,12 @@
+build/
+build-*/
+out/
+.vs/
+*.user
+*.suo
+*.pdb
+*.ilk
+TrafficMonitorStock.json
+
+# 第三方大型二进制静态库（构建时由 scripts/fetch_webview2.ps1 或 GitHub Actions 自动拉取）
+third_party/webview2/

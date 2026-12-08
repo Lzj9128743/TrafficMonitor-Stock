@@ -1,0 +1,71 @@
+#include <windows.h>
+#include "resource.h"
+
+#pragma code_page(65001)
+
+IDR_SETTINGS_HTML RCDATA "ui/settings.html"
+
+IDD_OPTIONS_DIALOG DIALOGEX 0, 0, 366, 354
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "全球实时行情插件设置"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    // 1. 搜索添加区
+    GROUPBOX        "搜索添加自选股 / 全球指数（支持中文名、代码或 secid）", IDC_STATIC, 7, 6, 352, 46
+    EDITTEXT        IDC_EDIT_SEARCH, 14, 19, 108, 14, ES_AUTOHSCROLL
+    PUSHBUTTON      "在线搜索", IDC_BTN_SEARCH, 126, 18, 46, 15
+    COMBOBOX        IDC_COMBO_SEARCH_RESULT, 176, 19, 126, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "添加", IDC_BTN_ADD_STOCK, 306, 18, 46, 15
+    LTEXT           "示例：输入 茅台 / AAPL / 日经 / 韩国 / sh600519 / 100.N225，搜索或直接点添加", IDC_STATIC, 14, 38, 338, 10
+
+    // 2. 自选列表区
+    GROUPBOX        "自选列表（按此顺序滚动展示）", IDC_STATIC, 7, 56, 352, 98
+    CONTROL         "", IDC_LIST_WATCH, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 14, 68, 286, 80
+    PUSHBUTTON      "上移", IDC_BTN_MOVE_UP, 306, 68, 46, 16
+    PUSHBUTTON      "下移", IDC_BTN_MOVE_DOWN, 306, 88, 46, 16
+    PUSHBUTTON      "删除", IDC_BTN_DELETE_STOCK, 306, 108, 46, 16
+    PUSHBUTTON      "恢复默认", IDC_BTN_RESET_DEFAULT, 306, 130, 46, 16
+
+    // 3. 单股简称与预警规则编辑区
+    GROUPBOX        "选中标的简称与预警阈值（留空表示不限制）", IDC_STATIC, 7, 158, 352, 66
+    LTEXT           "简称:", IDC_STATIC, 14, 173, 22, 10
+    EDITTEXT        IDC_EDIT_ALIAS, 38, 171, 76, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "启用该标的预警", IDC_CHECK_ITEM_ALERT, 124, 173, 80, 10
+    PUSHBUTTON      "保存此项设置", IDC_BTN_APPLY_ITEM, 282, 170, 70, 16
+
+    LTEXT           "价格上限 ≥", IDC_STATIC, 14, 194, 42, 10
+    EDITTEXT        IDC_EDIT_PRICE_HIGH, 58, 192, 54, 14, ES_AUTOHSCROLL
+    LTEXT           "价格下限 ≤", IDC_STATIC, 120, 194, 42, 10
+    EDITTEXT        IDC_EDIT_PRICE_LOW, 164, 192, 54, 14, ES_AUTOHSCROLL
+    LTEXT           "涨幅(%) ≥", IDC_STATIC, 14, 210, 42, 10
+    EDITTEXT        IDC_EDIT_PCT_HIGH, 58, 208, 54, 14, ES_AUTOHSCROLL
+    LTEXT           "跌幅(%) ≤", IDC_STATIC, 120, 210, 42, 10
+    EDITTEXT        IDC_EDIT_PCT_LOW, 164, 208, 54, 14, ES_AUTOHSCROLL
+    LTEXT           "如涨超 3 或跌超 -3", IDC_STATIC, 226, 210, 126, 10
+
+    // 4. 全局显示与预警闪烁设置区（与 WebView2 设置项完全一致）
+    GROUPBOX        "任务栏显示与全局设置", IDC_STATIC, 7, 228, 352, 102
+    LTEXT           "显示模式:", IDC_STATIC, 14, 242, 38, 10
+    COMBOBOX        IDC_COMBO_DISPLAY_MODE, 54, 240, 126, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "涨跌配色:", IDC_STATIC, 190, 242, 38, 10
+    COMBOBOX        IDC_COMBO_COLOR_SCHEME, 230, 240, 122, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+
+    LTEXT           "刷新时段:", IDC_STATIC, 14, 260, 38, 10
+    COMBOBOX        IDC_COMBO_REFRESH_SCHEDULE, 54, 258, 126, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "刷新(秒):", IDC_STATIC, 190, 260, 36, 10
+    EDITTEXT        IDC_EDIT_REFRESH_SEC, 230, 258, 34, 14, ES_NUMBER
+    LTEXT           "滚动(秒):", IDC_STATIC, 274, 260, 36, 10
+    EDITTEXT        IDC_EDIT_ROTATE_SEC, 314, 258, 38, 14, ES_NUMBER
+
+    AUTOCHECKBOX    "开启预警闪烁提醒", IDC_CHECK_ALERT_FLASH, 14, 278, 92, 12
+    AUTOCHECKBOX    "极简涨跌（省略 % 符号）", IDC_CHECK_COMPACT_PCT, 114, 278, 112, 12
+    AUTOCHECKBOX    "显示右侧滚动进度条", IDC_CHECK_SCROLL_BAR, 236, 278, 114, 12
+
+    LTEXT           "进度条颜色:", IDC_STATIC, 14, 299, 44, 10
+    COMBOBOX        IDC_COMBO_SCROLL_COLOR, 62, 297, 134, 90, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "自定义选色...", IDC_BTN_PICK_SCROLL_COLOR, 202, 296, 62, 15
+
+    // 5. 底部确定取消
+    DEFPUSHBUTTON   "确定", IDOK, 248, 334, 52, 16
+    PUSHBUTTON      "取消", IDCANCEL, 306, 334, 52, 16
+END
