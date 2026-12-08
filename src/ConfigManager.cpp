@@ -101,6 +101,13 @@ bool IsNowAShareTradingTime() {
     return IsAShareTradingTimeBeijing(st.wDayOfWeek, st.wHour, st.wMinute);
 }
 
+bool ShouldDisplayAlerts(RefreshSchedule schedule, bool is_ashare_trading_time) {
+    if (schedule == RefreshSchedule::AShareMarketOnly && !is_ashare_trading_time) {
+        return false;
+    }
+    return true;
+}
+
 bool ParseHexColor(const std::string& hex, uint32_t& out_colorref) {
     if (hex.size() != 7 || hex[0] != '#') return false;
     auto hex_val = [](char c) -> int {

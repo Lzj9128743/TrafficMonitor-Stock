@@ -81,6 +81,7 @@ void StockService::AdvanceRotationLocked(int delta) {
 
 bool StockService::HasActiveAlertLocked() const {
     if (!config_.alert_flash_enabled) return false;
+    if (!ShouldDisplayAlerts(config_.refresh_schedule, IsNowAShareTradingTime())) return false;
     for (const auto& item : config_.watchlist) {
         auto it = alerts_.find(item.secid);
         if (it != alerts_.end() && it->second.triggered && !it->second.acknowledged) {
@@ -110,9 +111,10 @@ void StockService::OnTick(uint64_t now_tick_ms) {
 RenderSnapshot StockService::GetRenderSnapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
     RenderSnapshot snap;
+    const bool alerts_visible = ShouldDisplayAlerts(config_.refresh_schedule, IsNowAShareTradingTime());
     snap.display_mode = config_.display_mode;
     snap.color_scheme = config_.color_scheme;
-    snap.alert_flash_enabled = config_.alert_flash_enabled;
+    snap.alert_flash_enabled = config_.alert_flash_enabled && alerts_visible;
     snap.pause_rotation = config_.pause_rotation;
     snap.compact_percent = config_.compact_percent;
     snap.show_scroll_bar = config_.show_scroll_bar;
@@ -122,7 +124,7 @@ RenderSnapshot StockService::GetRenderSnapshot() const {
     snap.config_version = config_version_;
     snap.total_count = config_.watchlist.size();
     snap.loading = !first_fetch_done_ && quotes_.empty();
-    snap.any_active_alert = HasActiveAlertLocked();
+    snap.any_active_alert = alerts_visible && HasActiveAlertLocked();
 
     if (config_.watchlist.empty()) return snap;
 
@@ -164,7 +166,7 @@ RenderSnapshot StockService::GetRenderSnapshot() const {
         dq.quote.alias = watch.alias;
 
         auto ait = alerts_.find(watch.secid);
-        if (ait != alerts_.end()) {
+        if (alerts_visible && ait != alerts_.end()) {
             dq.alert = ait->second;
         }
         snap.visible_items.push_back(std::move(dq));
@@ -202,11 +204,14 @@ std::wstring StockService::BuildTooltipText() const {
         return L"全球实时行情（未配置自选股，双击或右键设置添加）";
     }
 
+    const bool in_ashare_trading = IsNowAShareTradingTime();
+    const bool alerts_visible = ShouldDisplayAlerts(config_.refresh_schedule, in_ashare_trading);
+
     std::ostringstream oss;
     oss << "全球实时行情";
     if (config_.pause_rotation) oss << " [已暂停滚动]";
-    if (config_.refresh_schedule == RefreshSchedule::AShareMarketOnly && !IsNowAShareTradingTime()) {
-        oss << " [A股休市·暂停刷新]";
+    if (config_.refresh_schedule == RefreshSchedule::AShareMarketOnly && !in_ashare_trading) {
+        oss << " [A股休市·暂停刷新与预警]";
     }
     if (!config_.alert_flash_enabled) oss << " [预警闪烁已关]";
     oss << "\n";
@@ -221,7 +226,7 @@ std::wstring StockService::BuildTooltipText() const {
             label = qit->second.name;
         }
 
-        if (ait != alerts_.end() && ait->second.triggered) {
+        if (alerts_visible && ait != alerts_.end() && ait->second.triggered) {
             oss << "[!] ";
         }
         oss << label << ": ";
@@ -233,7 +238,7 @@ std::wstring StockService::BuildTooltipText() const {
             oss << "--";
         }
 
-        if (ait != alerts_.end() && ait->second.triggered && !ait->second.reason.empty()) {
+        if (alerts_visible && ait != alerts_.end() && ait->second.triggered && !ait->second.reason.empty()) {
             oss << "  (" << ait->second.reason << ")";
         }
         if (i + 1 < config_.watchlist.size()) oss << "\n";

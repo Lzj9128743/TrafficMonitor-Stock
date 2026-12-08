@@ -200,6 +200,11 @@ void TestAShareTradingSchedule() {
     CHECK(!IsAShareTradingTimeBeijing(5, 15, 6), "Friday 15:06 after close");
     CHECK(!IsAShareTradingTimeBeijing(6, 10, 0), "Saturday closed");
     CHECK(!IsAShareTradingTimeBeijing(0, 14, 0), "Sunday closed");
+
+    CHECK(ShouldDisplayAlerts(RefreshSchedule::AllDay, false), "AllDay displays alerts even when A-share closed");
+    CHECK(ShouldDisplayAlerts(RefreshSchedule::AllDay, true), "AllDay displays alerts during trading");
+    CHECK(ShouldDisplayAlerts(RefreshSchedule::AShareMarketOnly, true), "AShareMarketOnly displays alerts during trading");
+    CHECK(!ShouldDisplayAlerts(RefreshSchedule::AShareMarketOnly, false), "AShareMarketOnly suppresses alerts after close");
 }
 
 } // namespace

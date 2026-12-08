@@ -120,6 +120,8 @@ std::string MakeCompactName(const std::string& name, size_t max_chars = 5);
 bool IsAShareTradingTimeBeijing(int weekday, int hour, int minute);
 // 判断当前系统时间对应的北京时间是否处于 A 股交易刷新窗口
 bool IsNowAShareTradingTime();
+// 判断当前是否允许显示预警（仅A股开盘刷新模式下，收盘/休市时段停止显示预警）
+bool ShouldDisplayAlerts(RefreshSchedule schedule, bool is_ashare_trading_time);
 
 // 解析 "#RRGGBB" 为 Win32 COLORREF (0x00BBGGRR)
 bool ParseHexColor(const std::string& hex, uint32_t& out_colorref);

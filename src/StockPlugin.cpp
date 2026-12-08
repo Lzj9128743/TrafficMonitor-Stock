@@ -115,7 +115,7 @@ const wchar_t* StockPlugin::GetInfo(PluginInfoIndex index) {
     case TMI_DESCRIPTION: return L"轻量紧凑的实时股票与全球指数任务栏插件（支持A/港/美/日/韩/台指数、单双行滚动与价格/涨跌幅预警闪烁）";
     case TMI_AUTHOR:      return L"TrafficMonitor-Stock";
     case TMI_COPYRIGHT:   return L"Copyright (C) 2026";
-    case TMI_VERSION:     return L"1.0.0";
+    case TMI_VERSION:     return L"1.0.1";
     case TMI_URL:         return L"https://github.com/zhongyang219/TrafficMonitor";
     default:              return L"";
     }
