@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
             "alert_flash_enabled": true,
             "watchlist": [
                 {"secid": "1.000001", "alias": "上证", "show_volume_row": true, "alert": {"enabled": true, "price_high": 1.0}},
-                {"secid": "SPECIAL.CN_TOTAL_AMT", "alias": "两市额", "alert": {"enabled": false}},
+                {"secid": "SPECIAL.CN_TOTAL_AMT", "alias": "总成交额", "alert": {"enabled": false}},
                 {"secid": "100.HSI",  "alias": "恒指", "alert": {"enabled": false}},
                 {"secid": "100.N225", "alias": "日经", "alert": {"enabled": false}}
             ]

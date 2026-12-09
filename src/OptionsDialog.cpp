@@ -371,11 +371,11 @@ INT_PTR CALLBACK OptionsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lPara
             if (!exists) {
                 WatchItem cn;
                 cn.secid = kSecidCnTotalTurnover;
-                cn.alias = "两市额";
+                cn.alias = "总成交额";
                 ctx->draft.watchlist.insert(ctx->draft.watchlist.begin(), std::move(cn));
                 RefreshWatchListView(hDlg, ctx, 0);
             } else {
-                MessageBoxW(hDlg, L"“两市额”已在自选列表中。", L"提示", MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(hDlg, L"“总成交额”已在自选列表中。", L"提示", MB_OK | MB_ICONINFORMATION);
             }
             return TRUE;
         }

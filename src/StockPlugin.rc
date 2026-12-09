@@ -16,8 +16,8 @@ BEGIN
     PUSHBUTTON      "搜索", IDC_BTN_SEARCH, 114, 18, 34, 15
     COMBOBOX        IDC_COMBO_SEARCH_RESULT, 152, 19, 110, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "添加", IDC_BTN_ADD_STOCK, 266, 18, 36, 15
-    PUSHBUTTON      "+两市额", IDC_BTN_ADD_CN_TOTAL, 306, 18, 46, 15
-    LTEXT           "示例：输入 茅台 / AAPL / 日经 / 韩国 / sh600519，或点“+两市额”一键添加沪深成交额", IDC_STATIC, 14, 38, 338, 10
+    PUSHBUTTON      "+总成交额", IDC_BTN_ADD_CN_TOTAL, 304, 18, 48, 15
+    LTEXT           "示例：输入 茅台 / AAPL / 日经 / 韩国 / sh600519，或点“+总成交额”添加沪深北全市场成交额", IDC_STATIC, 14, 38, 338, 10
 
     // 2. 自选列表区
     GROUPBOX        "自选列表（按此顺序滚动展示）", IDC_STATIC, 7, 56, 352, 98

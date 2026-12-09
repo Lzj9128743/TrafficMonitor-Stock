@@ -439,12 +439,13 @@ void StockService::RefreshMissingBaselines(const std::vector<WatchItem>& watchli
             }
         };
 
-        // 第一优先级：内置「两市额」和用户显式开启了量能行的标的
+        // 第一优先级：内置「沪深北总成交额」和用户显式开启了量能行的标的
         for (const auto& w : watchlist) {
             if (w.secid == kSecidCnTotalTurnover) {
                 need_cn_merge = !baselines_.count(kSecidCnTotalTurnover);
                 enqueue_if_needed("1.000001");
                 enqueue_if_needed("0.399001");
+                enqueue_if_needed("0.899050");
             } else if (w.show_volume_row) {
                 enqueue_if_needed(w.secid);
             }
@@ -457,7 +458,7 @@ void StockService::RefreshMissingBaselines(const std::vector<WatchItem>& watchli
         }
     }
 
-    size_t limit = std::min<size_t>(pending.size(), 3);
+    size_t limit = std::min<size_t>(pending.size(), 4);
     bool updated_any = false;
     for (size_t i = 0; i < limit; ++i) {
         const std::string& sid = pending[i];
@@ -482,8 +483,13 @@ void StockService::RefreshMissingBaselines(const std::vector<WatchItem>& watchli
         std::lock_guard<std::mutex> lock(mutex_);
         auto it_sh = baselines_.find("1.000001");
         auto it_sz = baselines_.find("0.399001");
+        auto it_bj = baselines_.find("0.899050");
         if (it_sh != baselines_.end() && it_sz != baselines_.end() && it_sh->second.Valid() && it_sz->second.Valid()) {
-            baselines_[kSecidCnTotalTurnover] = QuoteProvider::MergeBaselines(it_sh->second, it_sz->second);
+            auto merged = QuoteProvider::MergeBaselines(it_sh->second, it_sz->second);
+            if (it_bj != baselines_.end() && it_bj->second.Valid()) {
+                merged = QuoteProvider::MergeBaselines(merged, it_bj->second);
+            }
+            baselines_[kSecidCnTotalTurnover] = std::move(merged);
             updated_any = true;
         }
     }

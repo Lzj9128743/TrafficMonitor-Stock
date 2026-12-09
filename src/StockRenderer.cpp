@@ -152,10 +152,10 @@ std::wstring GetEntryLabel(const DisplayQuote& dq, VolumeMetric vm, size_t max_c
     if (!dq.is_volume_row) {
         return Utf8ToWide(MakeCompactName(raw, max_chars));
     }
-    // 内置“两市额”直接用其简称（未填简称时默认“两市额/两市量”）
+    // 内置“总成交额”直接用其简称（未填简称时默认“总成交额/总成交量”）
     if (q.secid == kSecidCnTotalTurnover) {
         if (!q.alias.empty()) return Utf8ToWide(MakeCompactName(q.alias, max_chars));
-        return (vm == VolumeMetric::Volume) ? L"两市量" : L"两市额";
+        return (vm == VolumeMetric::Volume) ? L"总成交量" : L"总成交额";
     }
     // 普通股的量能行：在简称后附加“额”或“量”，紧凑区分
     std::string suffix = (vm == VolumeMetric::Volume) ? "量" : "额";

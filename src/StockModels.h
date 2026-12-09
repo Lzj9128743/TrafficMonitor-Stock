@@ -32,7 +32,7 @@ enum class VolumeMetric : int {
     Volume = 1  // 成交量（如 1.87亿、12.4万）
 };
 
-// 内置特殊标的：沪深两市总成交额/量（自动实时汇总上证 + 深证）
+// 内置特殊标的：沪深北全市场总成交额/量（自动实时汇总上证 + 深证 + 北交所）
 inline constexpr const char* kSecidCnTotalTurnover = "SPECIAL.CN_TOTAL_AMT";
 
 // 预警规则（针对单只股票，所有条件均为可选，满足任一即触发预警）

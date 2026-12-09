@@ -462,8 +462,9 @@ std::unordered_map<std::string, StockQuote> QuoteProvider::FetchQuotes(
     for (const auto& w : watchlist) {
         if (w.secid == kSecidCnTotalTurnover) {
             need_cn_total = true;
-            push_unique("1.000001");
-            push_unique("0.399001");
+            push_unique("1.000001"); // 沪市全市场
+            push_unique("0.399001"); // 深市全市场
+            push_unique("0.899050"); // 北交所全市场（经实测 f5/f6 等于全北交所全部个股合计）
         } else {
             push_unique(w.secid);
         }
@@ -497,17 +498,21 @@ std::unordered_map<std::string, StockQuote> QuoteProvider::FetchQuotes(
         ParseEastMoneyBatchJson(em_resp.body, now_ms, result);
     }
 
-    // 合成内置「沪深两市总成交额/量」标的
+    // 合成内置「沪深北全市场总成交额/量」标的（上证 + 深证 + 北交所）
     if (need_cn_total) {
         auto it_sh = result.find("1.000001");
         auto it_sz = result.find("0.399001");
+        auto it_bj = result.find("0.899050");
         if (it_sh != result.end() && it_sz != result.end() && it_sh->second.valid && it_sz->second.valid) {
+            double bj_vol = (it_bj != result.end() && it_bj->second.valid) ? it_bj->second.volume : 0.0;
+            double bj_amt = (it_bj != result.end() && it_bj->second.valid) ? it_bj->second.amount : 0.0;
+
             StockQuote tot;
             tot.secid = kSecidCnTotalTurnover;
             tot.code = "CN_AMT";
-            tot.name = "沪深两市成交额";
-            tot.volume = it_sh->second.volume + it_sz->second.volume;
-            tot.amount = it_sh->second.amount + it_sz->second.amount;
+            tot.name = "沪深北总成交额";
+            tot.volume = it_sh->second.volume + it_sz->second.volume + bj_vol;
+            tot.amount = it_sh->second.amount + it_sz->second.amount + bj_amt;
             tot.has_volume = (tot.volume > 0.0);
             tot.has_amount = (tot.amount > 0.0);
             tot.price = tot.amount / 1e8; // 以“亿元”为数值基准，方便用户设成交额预警（如 ≥ 15000 亿）
@@ -554,14 +559,16 @@ std::vector<SearchCandidate> QuoteProvider::SearchSymbols(
     std::string kw = Trim(keyword);
     if (kw.empty()) return out;
 
-    // 若关键词匹配“两市 / 成交额 / 成交量”，将内置特殊标的「沪深两市成交额」置顶方便一键添加
-    if (kw.find("两市") != std::string::npos || kw.find("成交") != std::string::npos ||
-        kw.find("量能") != std::string::npos || ToUpper(kw) == "CN_AMT") {
+    // 若关键词匹配“总成交 / 两市 / 三市 / 北交 / 成交额 / 成交量”，将内置特殊标的「沪深北总成交额」置顶
+    if (kw.find("总成交") != std::string::npos || kw.find("两市") != std::string::npos ||
+        kw.find("三市") != std::string::npos || kw.find("北交") != std::string::npos ||
+        kw.find("成交") != std::string::npos || kw.find("量能") != std::string::npos ||
+        ToUpper(kw) == "CN_AMT") {
         SearchCandidate cn;
         cn.secid = kSecidCnTotalTurnover;
         cn.code = "CN_AMT";
-        cn.name = "沪深两市成交额";
-        cn.market_type = "两市量能";
+        cn.name = "沪深北总成交额";
+        cn.market_type = "全市场量能";
         out.push_back(std::move(cn));
     }
 

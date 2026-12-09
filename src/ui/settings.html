@@ -719,7 +719,7 @@
         <div class="search-row">
           <input class="input" id="searchInput" placeholder="输入名称、拼音或代码（如 茅台 / NVDA / 日经 / sh600519），回车搜索" />
           <button class="btn btn-primary" id="btnSearch">搜索</button>
-          <button class="btn" id="btnAddCnTotal" title="一键添加沪深两市实时总成交额与较昨日同时刻对比">+ 两市额</button>
+          <button class="btn" id="btnAddCnTotal" title="一键添加沪深北全市场实时总成交额（上证+深证+北交所）及较昨日同时刻对比">+ 总成交额</button>
         </div>
         <div class="search-dropdown" id="searchDropdown"></div>
       </div>
@@ -770,7 +770,7 @@
         </div>
 
         <div>
-          <div class="sec-label">量能显示口径（用于两市额及单股量能行）</div>
+          <div class="sec-label">量能显示口径（用于总成交额及单股量能行）</div>
           <div class="segment" id="volumeMetricSegment">
             <button class="seg-btn" data-metric="0">成交额（亿/万）</button>
             <button class="seg-btn" data-metric="1">成交量（手/股）</button>
@@ -945,7 +945,7 @@
       if (item.secid === CN_TOTAL_SECID) {
         const val = q && q.valid ? (useVol ? (q.volume_text || '4.35亿') : (q.amount_text || '6353亿')) : (useVol ? '4.35亿' : '6353亿');
         const pct = q && q.valid ? (useVol ? (q.has_vol_delta ? q.vol_delta_pct : 5.2) : (q.has_amt_delta ? q.amt_delta_pct : 5.2)) : 5.2;
-        entries.push({ name: (item.alias && item.alias.trim()) ? baseName : (useVol ? '两市量' : '两市额'), priceText: val, pct, isVol: true });
+        entries.push({ name: (item.alias && item.alias.trim()) ? baseName : (useVol ? '总成交量' : '总成交额'), priceText: val, pct, isVol: true });
         continue;
       }
       const priceText = (q && q.valid && q.price_text) ? q.price_text : (i === 0 ? '3631.52' : '59509.03');
@@ -1311,7 +1311,7 @@
   document.getElementById('btnSearch').addEventListener('click', triggerSearch);
   document.getElementById('btnAddCnTotal').addEventListener('click', () => {
     if (!state.config.watchlist.some(w => w.secid === CN_TOTAL_SECID)) {
-      state.config.watchlist.unshift({ secid: CN_TOTAL_SECID, alias: '两市额', show_volume_row: false, alert: { enabled: true } });
+      state.config.watchlist.unshift({ secid: CN_TOTAL_SECID, alias: '总成交额', show_volume_row: false, alert: { enabled: true } });
       renderWatchList();
       renderPreview();
     }
