@@ -68,10 +68,114 @@ std::string FormatCompactPct(double pct, bool omit_percent_sign) {
     return buf;
 }
 
+std::string FormatCompactTurnover(double amount) {
+    char buf[64]{};
+    double a = std::fabs(amount);
+    if (a >= 1e12) {
+        std::snprintf(buf, sizeof(buf), "%.2f万亿", amount / 1e12);
+    } else if (a >= 1e11) {
+        std::snprintf(buf, sizeof(buf), "%.0f亿", amount / 1e8);
+    } else if (a >= 1e10) {
+        std::snprintf(buf, sizeof(buf), "%.1f亿", amount / 1e8);
+    } else if (a >= 1e8) {
+        std::snprintf(buf, sizeof(buf), "%.2f亿", amount / 1e8);
+    } else if (a >= 1e7) {
+        std::snprintf(buf, sizeof(buf), "%.0f万", amount / 1e4);
+    } else if (a >= 1e4) {
+        std::snprintf(buf, sizeof(buf), "%.1f万", amount / 1e4);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.0f", amount);
+    }
+    return buf;
+}
+
+std::string FormatCompactVolume(double volume) {
+    char buf[64]{};
+    double v = std::fabs(volume);
+    if (v >= 1e8) {
+        std::snprintf(buf, sizeof(buf), "%.2f亿", volume / 1e8);
+    } else if (v >= 1e7) {
+        std::snprintf(buf, sizeof(buf), "%.0f万", volume / 1e4);
+    } else if (v >= 1e6) {
+        std::snprintf(buf, sizeof(buf), "%.1f万", volume / 1e4);
+    } else if (v >= 1e4) {
+        std::snprintf(buf, sizeof(buf), "%.2f万", volume / 1e4);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.0f", volume);
+    }
+    return buf;
+}
+
 std::string MakeCompactName(const std::string& name, size_t max_chars) {
     std::wstring w = Utf8ToWide(name);
     if (w.size() <= max_chars) return name;
     return WideToUtf8(w.substr(0, max_chars));
+}
+
+void GetCurrentBeijingTime(int& year, int& month, int& day, int& weekday, int& hour, int& minute, int& second) {
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER uli{};
+    uli.LowPart = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    uli.QuadPart += 8ULL * 3600ULL * 10000000ULL;
+    FILETIME bj_ft{};
+    bj_ft.dwLowDateTime = uli.LowPart;
+    bj_ft.dwHighDateTime = uli.HighPart;
+
+    SYSTEMTIME st{};
+    if (FileTimeToSystemTime(&bj_ft, &st)) {
+        year = st.wYear;
+        month = st.wMonth;
+        day = st.wDay;
+        weekday = st.wDayOfWeek;
+        hour = st.wHour;
+        minute = st.wMinute;
+        second = st.wSecond;
+    } else {
+        year = 2026; month = 1; day = 1; weekday = 1; hour = 10; minute = 0; second = 0;
+    }
+}
+
+bool InterpolateBaselineAtBeijingTime(
+    const IntradayVolumeBaseline& baseline,
+    int bj_hour, int bj_minute, int bj_second,
+    double& out_yest_vol, double& out_yest_amt) {
+    if (!baseline.Valid()) return false;
+    const auto& mins = baseline.session_mins;
+    int cur_m = bj_hour * 60 + bj_minute;
+    if (baseline.is_overnight) {
+        // 以 18:00 为起点折算单调分钟轴（22:30 -> 270, 00:00 -> 360, 05:00 -> 660）
+        cur_m = (cur_m >= 18 * 60) ? (cur_m - 18 * 60) : (cur_m + 6 * 60);
+    }
+
+    // 盘前尚未开盘：保留全天对比（如早盘 09:00 看昨日全天成交对比）
+    if (cur_m < mins.front()) {
+        out_yest_vol = baseline.cum_vol.back();
+        out_yest_amt = baseline.cum_amt.back();
+        return true;
+    }
+    // 收盘后：直接取昨日全天累计总量
+    if (cur_m >= mins.back()) {
+        out_yest_vol = baseline.cum_vol.back();
+        out_yest_amt = baseline.cum_amt.back();
+        return true;
+    }
+
+    // 二分查找 <= cur_m 的最后一根分时柱
+    auto it = std::upper_bound(mins.begin(), mins.end(), cur_m);
+    size_t idx = (it == mins.begin()) ? 0 : static_cast<size_t>(it - mins.begin() - 1);
+
+    out_yest_vol = baseline.cum_vol[idx];
+    out_yest_amt = baseline.cum_amt[idx];
+
+    // 仅在连续分钟内（非午休跳段）执行秒级线性插值，消除跨分钟跳变
+    if (idx + 1 < mins.size() && mins[idx] == cur_m && mins[idx + 1] == cur_m + 1) {
+        double frac = std::clamp(static_cast<double>(bj_second) / 60.0, 0.0, 1.0);
+        out_yest_vol += frac * (baseline.cum_vol[idx + 1] - baseline.cum_vol[idx]);
+        out_yest_amt += frac * (baseline.cum_amt[idx + 1] - baseline.cum_amt[idx]);
+    }
+    return true;
 }
 
 bool IsAShareTradingTimeBeijing(int weekday, int hour, int minute) {
@@ -84,21 +188,9 @@ bool IsAShareTradingTimeBeijing(int weekday, int hour, int minute) {
 }
 
 bool IsNowAShareTradingTime() {
-    // 始终基于 UTC + 8 小时换算北京时间，不受操作系统本地时区设置影响
-    FILETIME ft{};
-    GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER uli{};
-    uli.LowPart = ft.dwLowDateTime;
-    uli.HighPart = ft.dwHighDateTime;
-    // 8 小时 = 8 * 3600 * 10,000,000 (100ns ticks)
-    uli.QuadPart += 8ULL * 3600ULL * 10000000ULL;
-    FILETIME bj_ft{};
-    bj_ft.dwLowDateTime = uli.LowPart;
-    bj_ft.dwHighDateTime = uli.HighPart;
-
-    SYSTEMTIME st{};
-    if (!FileTimeToSystemTime(&bj_ft, &st)) return true;
-    return IsAShareTradingTimeBeijing(st.wDayOfWeek, st.wHour, st.wMinute);
+    int y, mo, d, wd, h, mi, s;
+    GetCurrentBeijingTime(y, mo, d, wd, h, mi, s);
+    return IsAShareTradingTimeBeijing(wd, h, mi);
 }
 
 bool ShouldDisplayAlerts(RefreshSchedule schedule, bool is_ashare_trading_time) {
@@ -148,14 +240,14 @@ PluginConfig ConfigManager::CreateDefaultConfig() {
 
     // 预置覆盖 A股、港股、美股及全球主流指数的精简清单
     cfg.watchlist = {
-        {"1.000001",  "上证",  AlertRule{}},
-        {"100.HSI",   "恒指",  AlertRule{}},
-        {"100.NDX",   "纳指",  AlertRule{}},
-        {"100.N225",  "日经",  AlertRule{}},
-        {"100.KS11",  "韩国",  AlertRule{}},
-        {"100.TWII",  "台指",  AlertRule{}},
-        {"116.00700", "腾讯",  AlertRule{}},
-        {"105.AAPL",  "苹果",  AlertRule{}},
+        {"1.000001",  "上证",  false, AlertRule{}},
+        {"100.HSI",   "恒指",  false, AlertRule{}},
+        {"100.NDX",   "纳指",  false, AlertRule{}},
+        {"100.N225",  "日经",  false, AlertRule{}},
+        {"100.KS11",  "韩国",  false, AlertRule{}},
+        {"100.TWII",  "台指",  false, AlertRule{}},
+        {"116.00700", "腾讯",  false, AlertRule{}},
+        {"105.AAPL",  "苹果",  false, AlertRule{}},
     };
     return cfg;
 }
@@ -169,6 +261,8 @@ void ConfigManager::ClampConfig(PluginConfig& config) {
     if (cs < 0 || cs > 1) config.color_scheme = ColorScheme::ChinaRedUp;
     int rs = static_cast<int>(config.refresh_schedule);
     if (rs < 0 || rs > 1) config.refresh_schedule = RefreshSchedule::AllDay;
+    int vm = static_cast<int>(config.volume_metric);
+    if (vm < 0 || vm > 1) config.volume_metric = VolumeMetric::Amount;
     if (!config.scroll_bar_color.empty()) {
         uint32_t dummy = 0;
         if (!ParseHexColor(config.scroll_bar_color, dummy)) {
@@ -183,6 +277,7 @@ std::string ConfigManager::Serialize(const PluginConfig& config) {
     j["display_mode"] = static_cast<int>(config.display_mode);
     j["color_scheme"] = static_cast<int>(config.color_scheme);
     j["refresh_schedule"] = static_cast<int>(config.refresh_schedule);
+    j["volume_metric"] = static_cast<int>(config.volume_metric);
     j["refresh_interval_sec"] = config.refresh_interval_sec;
     j["rotate_interval_sec"] = config.rotate_interval_sec;
     j["alert_flash_enabled"] = config.alert_flash_enabled;
@@ -197,6 +292,7 @@ std::string ConfigManager::Serialize(const PluginConfig& config) {
         json ji;
         ji["secid"] = item.secid;
         ji["alias"] = item.alias;
+        ji["show_volume_row"] = item.show_volume_row;
 
         json ja;
         ja["enabled"] = item.alert.enabled;
@@ -219,6 +315,7 @@ bool ConfigManager::Deserialize(const std::string& json_str, PluginConfig& out_c
         cfg.display_mode = static_cast<DisplayMode>(j.value("display_mode", 0));
         cfg.color_scheme = static_cast<ColorScheme>(j.value("color_scheme", 0));
         cfg.refresh_schedule = static_cast<RefreshSchedule>(j.value("refresh_schedule", 0));
+        cfg.volume_metric = static_cast<VolumeMetric>(j.value("volume_metric", 0));
         cfg.refresh_interval_sec = j.value("refresh_interval_sec", 5);
         cfg.rotate_interval_sec = j.value("rotate_interval_sec", 4);
         cfg.alert_flash_enabled = j.value("alert_flash_enabled", true);
@@ -234,6 +331,7 @@ bool ConfigManager::Deserialize(const std::string& json_str, PluginConfig& out_c
                 item.secid = ji.value("secid", "");
                 if (item.secid.empty()) continue;
                 item.alias = ji.value("alias", "");
+                item.show_volume_row = ji.value("show_volume_row", false);
                 if (ji.contains("alert") && ji["alert"].is_object()) {
                     const auto& ja = ji["alert"];
                     item.alert.enabled = ja.value("enabled", true);

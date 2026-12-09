@@ -120,6 +120,7 @@ void TestConfigRoundTrip() {
     cfg.display_mode = DisplayMode::SingleLine;
     cfg.color_scheme = ColorScheme::IntlGreenUp;
     cfg.refresh_schedule = RefreshSchedule::AShareMarketOnly;
+    cfg.volume_metric = VolumeMetric::Volume;
     cfg.refresh_interval_sec = 8;
     cfg.rotate_interval_sec = 6;
     cfg.alert_flash_enabled = false;
@@ -127,6 +128,7 @@ void TestConfigRoundTrip() {
     cfg.show_scroll_bar = false;
     cfg.scroll_bar_color = "#F59E0B";
     cfg.hide_preview = true;
+    cfg.watchlist[0].show_volume_row = true;
     cfg.watchlist[0].alert.price_high = 4000.0;
     cfg.watchlist[0].alert.change_pct_low = -2.5;
 
@@ -136,6 +138,8 @@ void TestConfigRoundTrip() {
     CHECK(loaded.display_mode == DisplayMode::SingleLine, "DisplayMode preserved");
     CHECK(loaded.color_scheme == ColorScheme::IntlGreenUp, "ColorScheme preserved");
     CHECK(loaded.refresh_schedule == RefreshSchedule::AShareMarketOnly, "RefreshSchedule preserved");
+    CHECK(loaded.volume_metric == VolumeMetric::Volume, "VolumeMetric preserved");
+    CHECK(loaded.watchlist[0].show_volume_row == true, "show_volume_row preserved");
     CHECK(loaded.refresh_interval_sec == 8, "Refresh interval preserved");
     CHECK(loaded.rotate_interval_sec == 6, "Rotate interval preserved");
     CHECK(loaded.alert_flash_enabled == false, "Alert flash toggle preserved");
@@ -157,9 +161,9 @@ void TestRotationDoubleAndSingleLine() {
     cfg.rotate_interval_sec = 4;
     // 3 支股票双行逐条滚动：(上证,通信) -> (通信,芯片) -> (芯片,上证) -> (上证,通信)
     cfg.watchlist = {
-        {"1.000001", "上证", {}},
-        {"0.159500", "通信", {}},
-        {"0.159995", "芯片", {}},
+        {"1.000001", "上证", false, {}},
+        {"0.159500", "通信", false, {}},
+        {"0.159995", "芯片", false, {}},
     };
     svc.UpdateConfig(cfg, false);
 
@@ -216,6 +220,63 @@ void TestAShareTradingSchedule() {
     CHECK(!ShouldDisplayAlerts(RefreshSchedule::AShareMarketOnly, false), "AShareMarketOnly suppresses alerts after close");
 }
 
+void TestVolumeBaselineAndInterpolation() {
+    CHECK(FormatCompactTurnover(1.42e12) == "1.42万亿", "Trillion turnover format");
+    CHECK(FormatCompactTurnover(2983e8) == "2983亿", "1000+ yi turnover format");
+    CHECK(FormatCompactTurnover(8.42e8) == "8.42亿", "Small yi turnover format");
+    CHECK(FormatCompactVolume(1.87e8) == "1.87亿", "Yi volume format");
+    CHECK(FormatCompactVolume(12.45e4) == "12.45万", "Wan volume format");
+
+    const std::string trends_json = R"({
+        "data":{
+            "code":"000001","name":"上证指数",
+            "trends":[
+                "2026-12-08 09:30,0,3600,3600,3600,1000,100000000,3600",
+                "2026-12-08 09:31,3600,3602,3603,3600,2000,200000000,3601",
+                "2026-12-08 11:30,3610,3611,3612,3610,3000,300000000,3611",
+                "2026-12-08 13:00,3611,3612,3612,3611,4000,400000000,3612",
+                "2026-12-09 09:30,0,3620,3620,3620,1500,150000000,3620"
+            ]
+        }
+    })";
+    IntradayVolumeBaseline bl;
+    CHECK(QuoteProvider::ParseEastMoneyTrends2Json(trends_json, "1.000001", 1000, bl), "Parse trends2 ok");
+    CHECK(bl.yest_date == "2026-12-08" && bl.session_mins.size() == 4, "Yesterday 4 bars extracted");
+
+    // 09:30:30 秒级线性插值：在 09:30(1000) 和 09:31(3000) 之间应为 2000
+    double yv = 0, ya = 0;
+    CHECK(InterpolateBaselineAtBeijingTime(bl, 9, 30, 30, yv, ya), "Interpolate at 09:30:30");
+    CHECK(std::fabs(yv - 2000.0) < 1e-3 && std::fabs(ya - 200000000.0) < 1.0, "Mid-minute interpolation exact");
+
+    // 午休 12:00 不跨段插值，应停在 11:30 累计值 (1000+2000+3000=6000)
+    CHECK(InterpolateBaselineAtBeijingTime(bl, 12, 0, 0, yv, ya), "Lunch break baseline");
+    CHECK(std::fabs(yv - 6000.0) < 1e-3, "Lunch break stays at morning close cumulative");
+
+    // 盘后 15:30 应取昨日全天累计 (10000)
+    CHECK(InterpolateBaselineAtBeijingTime(bl, 15, 30, 0, yv, ya), "After close baseline");
+    CHECK(std::fabs(yv - 10000.0) < 1e-3, "After close uses full day total");
+
+    // 两市合并基线测试
+    auto merged = QuoteProvider::MergeBaselines(bl, bl);
+    CHECK(merged.Valid() && std::fabs(merged.cum_vol.back() - 20000.0) < 1e-3, "MergeBaselines sums cumulative volumes");
+
+    // 含单股量能行与两市额的展开滚动队列测试
+    StockService svc;
+    PluginConfig cfg;
+    cfg.display_mode = DisplayMode::DoubleLineDual;
+    WatchItem cn; cn.secid = kSecidCnTotalTurnover; cn.alias = "两市额";
+    WatchItem sh; sh.secid = "1.000001"; sh.alias = "上证"; sh.show_volume_row = true;
+    cfg.watchlist = {cn, sh};
+    svc.UpdateConfig(cfg, false);
+    auto snap = svc.GetRenderSnapshot();
+    // 展开应为 3 条：两市额(量能) -> 上证(价格) -> 上证额(量能)
+    CHECK(snap.total_count == 3, "Expanded scroll count should be 3");
+    CHECK(snap.visible_items[0].is_volume_row && !snap.visible_items[1].is_volume_row, "Row 0 volume, Row 1 price");
+    svc.StepRotation(+1);
+    snap = svc.GetRenderSnapshot();
+    CHECK(!snap.visible_items[0].is_volume_row && snap.visible_items[1].is_volume_row, "Step 1: 上证(价), 上证额(量)");
+}
+
 } // namespace
 
 int main() {
@@ -226,6 +287,7 @@ int main() {
     TestConfigRoundTrip();
     TestRotationDoubleAndSingleLine();
     TestAShareTradingSchedule();
+    TestVolumeBaselineAndInterpolation();
 
     if (g_failed == 0) {
         std::cout << "[PASS] All core unit tests passed.\n";

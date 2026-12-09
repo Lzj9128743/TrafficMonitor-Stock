@@ -116,10 +116,10 @@ int main(int argc, char** argv) {
             "rotate_interval_sec": 4,
             "alert_flash_enabled": true,
             "watchlist": [
-                {"secid": "1.000001", "alias": "上证", "alert": {"enabled": true, "price_high": 1.0}},
+                {"secid": "1.000001", "alias": "上证", "show_volume_row": true, "alert": {"enabled": true, "price_high": 1.0}},
+                {"secid": "SPECIAL.CN_TOTAL_AMT", "alias": "两市额", "alert": {"enabled": false}},
                 {"secid": "100.HSI",  "alias": "恒指", "alert": {"enabled": false}},
-                {"secid": "100.N225", "alias": "日经", "alert": {"enabled": false}},
-                {"secid": "100.KS11", "alias": "韩国", "alert": {"enabled": false}}
+                {"secid": "100.N225", "alias": "日经", "alert": {"enabled": false}}
             ]
         })";
         HANDLE hf = CreateFileW(cfg_file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

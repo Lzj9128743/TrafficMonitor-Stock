@@ -12,6 +12,7 @@
 #define IDC_BTN_SEARCH              1002
 #define IDC_COMBO_SEARCH_RESULT     1003
 #define IDC_BTN_ADD_STOCK           1004
+#define IDC_BTN_ADD_CN_TOTAL        1005
 
 /* Watchlist controls */
 #define IDC_LIST_WATCH              1010
@@ -28,6 +29,7 @@
 #define IDC_EDIT_PCT_HIGH           1024
 #define IDC_EDIT_PCT_LOW            1025
 #define IDC_BTN_APPLY_ITEM          1026
+#define IDC_CHECK_ITEM_VOL_ROW      1027
 
 /* Global display and flash settings */
 #define IDC_COMBO_DISPLAY_MODE      1030
@@ -40,3 +42,4 @@
 #define IDC_CHECK_SCROLL_BAR        1037
 #define IDC_COMBO_SCROLL_COLOR      1038
 #define IDC_BTN_PICK_SCROLL_COLOR   1039
+#define IDC_COMBO_VOLUME_METRIC     1040

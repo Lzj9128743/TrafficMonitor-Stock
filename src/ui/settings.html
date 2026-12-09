@@ -173,6 +173,8 @@
   }
   .tb-name { color: #d6dae2; white-space: nowrap; }
   .taskbar-mock.light .tb-name { color: #383e48; }
+  .tb-name.vol { color: #ffb74d; font-weight: 600; }
+  .taskbar-mock.light .tb-name.vol { color: #d97706; }
   .tb-price { text-align: right; color: #f6f8fc; font-weight: 500; white-space: nowrap; }
   .taskbar-mock.light .tb-price { color: #14161a; }
   .tb-pct { text-align: right; font-weight: 600; white-space: nowrap; }
@@ -327,6 +329,15 @@
     border-color: transparent;
     color: var(--red);
     font-weight: 600;
+  }
+  .tag-vol {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: transparent;
+    color: #d97706;
+    font-weight: 600;
+  }
+  @media (prefers-color-scheme: dark) {
+    .tag-vol { color: #ffb74d; }
   }
 
   /* 自选列表卡片 */
@@ -708,6 +719,7 @@
         <div class="search-row">
           <input class="input" id="searchInput" placeholder="输入名称、拼音或代码（如 茅台 / NVDA / 日经 / sh600519），回车搜索" />
           <button class="btn btn-primary" id="btnSearch">搜索</button>
+          <button class="btn" id="btnAddCnTotal" title="一键添加沪深两市实时总成交额与较昨日同时刻对比">+ 两市额</button>
         </div>
         <div class="search-dropdown" id="searchDropdown"></div>
       </div>
@@ -754,6 +766,14 @@
           <div class="segment" id="colorSegment">
             <button class="seg-btn" data-scheme="0">中式（红涨绿跌）</button>
             <button class="seg-btn" data-scheme="1">国际（绿涨红跌）</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-label">量能显示口径（用于两市额及单股量能行）</div>
+          <div class="segment" id="volumeMetricSegment">
+            <button class="seg-btn" data-metric="0">成交额（亿/万）</button>
+            <button class="seg-btn" data-metric="1">成交量（手/股）</button>
           </div>
         </div>
 
@@ -844,12 +864,14 @@
 
 <script>
 (() => {
+  const CN_TOTAL_SECID = 'SPECIAL.CN_TOTAL_AMT';
   const state = {
     config: {
       watchlist: [],
       display_mode: 0,
       color_scheme: 0,
       refresh_schedule: 0,
+      volume_metric: 0,
       refresh_interval_sec: 5,
       rotate_interval_sec: 4,
       alert_flash_enabled: true,
@@ -910,16 +932,35 @@
 
     const mode = state.config.display_mode;
     const isCn = state.config.color_scheme === 0;
+    const useVol = (state.config.volume_metric || 0) === 1;
     const omit = state.config.compact_percent;
     const flashOn = state.config.alert_flash_enabled && state.previewFlashDemo && state.flashPhase;
 
-    const getSample = (idx) => {
-      const item = list[idx % list.length];
+    // 构造与任务栏一致的展开预览队列（含两市额与单股量能行）
+    const entries = [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
       const q = state.quotes[item.secid];
-      const priceText = (q && q.valid && q.price_text) ? q.price_text : (idx === 0 ? '3621.51' : '59357.21');
-      const pct = (q && q.valid) ? q.change_pct : (idx === 0 ? 0.58 : -0.45);
-      return { name: shortName(item, q), priceText, pct };
-    };
+      const baseName = shortName(item, q);
+      if (item.secid === CN_TOTAL_SECID) {
+        const val = q && q.valid ? (useVol ? (q.volume_text || '4.35亿') : (q.amount_text || '6353亿')) : (useVol ? '4.35亿' : '6353亿');
+        const pct = q && q.valid ? (useVol ? (q.has_vol_delta ? q.vol_delta_pct : 5.2) : (q.has_amt_delta ? q.amt_delta_pct : 5.2)) : 5.2;
+        entries.push({ name: (item.alias && item.alias.trim()) ? baseName : (useVol ? '两市量' : '两市额'), priceText: val, pct, isVol: true });
+        continue;
+      }
+      const priceText = (q && q.valid && q.price_text) ? q.price_text : (i === 0 ? '3631.52' : '59509.03');
+      const pct = (q && q.valid) ? q.change_pct : (i === 0 ? 0.88 : -0.45);
+      entries.push({ name: baseName, priceText, pct, isVol: false });
+      if (item.show_volume_row) {
+        const suf = useVol ? '量' : '额';
+        const vname = Array.from(baseName).slice(0, 4).join('') + suf;
+        const val = q && q.valid ? (useVol ? (q.volume_text || '1.87亿') : (q.amount_text || '2983亿')) : (useVol ? '1.87亿' : '2983亿');
+        const vpct = q && q.valid ? (useVol ? (q.has_vol_delta ? q.vol_delta_pct : -1.64) : (q.has_amt_delta ? q.amt_delta_pct : 0.41)) : 0.41;
+        entries.push({ name: vname, priceText: val, pct: vpct, isVol: true });
+      }
+    }
+
+    const getSample = (idx) => entries[idx % entries.length];
 
     const pctClass = (pct) => {
       if (pct > 0.0001) return isCn ? 'tb-up-cn' : 'tb-up-intl';
@@ -929,13 +970,13 @@
 
     let rowsHtml = '';
     if (mode === 0) {
-      const count = Math.min(2, list.length);
+      const count = Math.min(2, entries.length);
       for (let i = 0; i < count; i++) {
         const s = getSample(i);
         const fcls = (i === 0 && flashOn) ? (isCn ? 'tb-flash-up' : 'tb-flash-dn') : '';
         rowsHtml += `
           <div class="tb-row ${fcls}">
-            <span class="tb-name">${escapeHtml(s.name)}</span>
+            <span class="tb-name ${s.isVol ? 'vol' : ''}">${escapeHtml(s.name)}</span>
             <span class="tb-price">${escapeHtml(s.priceText)}</span>
             <span class="tb-pct ${pctClass(s.pct)}">${escapeHtml(fmtPct(s.pct, omit))}</span>
           </div>`;
@@ -946,8 +987,8 @@
       rowsHtml = `
         <div class="tb-row single-stack ${fcls}">
           <div class="tb-stack-top">
-            <span class="tb-name">${escapeHtml(s.name)}</span>
-            ${list.length > 1 ? `<span class="tb-idx">1/${list.length}</span>` : ''}
+            <span class="tb-name ${s.isVol ? 'vol' : ''}">${escapeHtml(s.name)}</span>
+            ${entries.length > 1 ? `<span class="tb-idx">1/${entries.length}</span>` : ''}
           </div>
           <div class="tb-stack-bot">
             <span class="tb-price">${escapeHtml(s.priceText)}</span>
@@ -959,14 +1000,14 @@
       const fcls = flashOn ? (isCn ? 'tb-flash-up' : 'tb-flash-dn') : '';
       rowsHtml = `
         <div class="tb-row ${fcls}">
-          <span class="tb-name">${escapeHtml(s.name)}</span>
+          <span class="tb-name ${s.isVol ? 'vol' : ''}">${escapeHtml(s.name)}</span>
           <span class="tb-price">${escapeHtml(s.priceText)}</span>
           <span class="tb-pct ${pctClass(s.pct)}">${escapeHtml(fmtPct(s.pct, omit))}</span>
         </div>`;
     }
 
     const pageSize = mode === 0 ? 2 : 1;
-    const showBar = state.config.show_scroll_bar && list.length > pageSize;
+    const showBar = state.config.show_scroll_bar && entries.length > pageSize;
     const thumbStyle = state.config.scroll_bar_color ? `style="background:${escapeHtml(state.config.scroll_bar_color)}"` : '';
     widget.innerHTML = `<div class="tb-rows">${rowsHtml}</div>` +
       (showBar ? `<div class="tb-scrollbar"><div class="tb-scrollbar-thumb" ${thumbStyle}></div></div>` : '');
@@ -981,6 +1022,9 @@
     });
     document.querySelectorAll('#scheduleSegment .seg-btn').forEach(el => {
       el.classList.toggle('active', Number(el.dataset.schedule) === (state.config.refresh_schedule || 0));
+    });
+    document.querySelectorAll('#volumeMetricSegment .seg-btn').forEach(el => {
+      el.classList.toggle('active', Number(el.dataset.metric) === (state.config.volume_metric || 0));
     });
     document.getElementById('refreshSec').value = state.config.refresh_interval_sec;
     document.getElementById('rotateSec').value = state.config.rotate_interval_sec;
@@ -1015,15 +1059,29 @@
       const fullName = (q && q.name && q.name !== displayName) ? ` · ${q.name}` : '';
       const hasRule = hasAlertRule(item);
 
+      const isCnTotal = item.secid === CN_TOTAL_SECID;
+      const useVol = (state.config.volume_metric || 0) === 1;
       let priceHtml = '<div class="quote-pill"><div class="quote-price c-flat">--</div></div>';
       if (q && q.valid) {
-        const cls = q.change_pct > 0.0001 ? (isCn ? 'c-up' : 'c-dn')
-                  : q.change_pct < -0.0001 ? (isCn ? 'c-dn' : 'c-up') : 'c-flat';
-        priceHtml = `
-          <div class="quote-pill">
-            <div class="quote-price">${escapeHtml(q.price_text || String(q.price))}</div>
-            <div class="quote-pct ${cls}">${escapeHtml(fmtPct(q.change_pct, false))}</div>
-          </div>`;
+        if (isCnTotal) {
+          const val = useVol ? (q.volume_text || '--') : (q.amount_text || '--');
+          const hasD = useVol ? q.has_vol_delta : q.has_amt_delta;
+          const dpct = useVol ? q.vol_delta_pct : q.amt_delta_pct;
+          const cls = !hasD ? 'c-flat' : (dpct > 0.0001 ? (isCn ? 'c-up' : 'c-dn') : dpct < -0.0001 ? (isCn ? 'c-dn' : 'c-up') : 'c-flat');
+          priceHtml = `
+            <div class="quote-pill">
+              <div class="quote-price">${escapeHtml(val)}</div>
+              <div class="quote-pct ${cls}">${hasD ? escapeHtml(fmtPct(dpct, false)) : '--'}</div>
+            </div>`;
+        } else {
+          const cls = q.change_pct > 0.0001 ? (isCn ? 'c-up' : 'c-dn')
+                    : q.change_pct < -0.0001 ? (isCn ? 'c-dn' : 'c-up') : 'c-flat';
+          priceHtml = `
+            <div class="quote-pill">
+              <div class="quote-price">${escapeHtml(q.price_text || String(q.price))}</div>
+              <div class="quote-pct ${cls}">${escapeHtml(fmtPct(q.change_pct, false))}</div>
+            </div>`;
+        }
       }
 
       const a = item.alert || { enabled: true };
@@ -1034,8 +1092,16 @@
               <label>任务栏显示简称（建议 2~4 字更紧凑）</label>
               <input class="input" data-edit="alias" data-idx="${idx}" value="${escapeHtml(item.alias || '')}" placeholder="留空则使用官方名称" />
             </div>
-            <div style="display:flex;align-items:center;gap:8px;padding-bottom:4px">
-              <span style="font-size:12px;color:var(--text-2)">启用预警</span>
+            ${!isCnTotal ? `
+            <div style="display:flex;align-items:center;gap:6px;padding-bottom:4px" title="开启后任务栏将额外滚动一条橙黄名称的量能行">
+              <span style="font-size:11.5px;color:var(--text-2)">附带量能行</span>
+              <label class="switch">
+                <input type="checkbox" data-edit="show_volume_row" data-idx="${idx}" ${item.show_volume_row ? 'checked' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>` : ''}
+            <div style="display:flex;align-items:center;gap:6px;padding-bottom:4px">
+              <span style="font-size:11.5px;color:var(--text-2)">启用预警</span>
               <label class="switch">
                 <input type="checkbox" data-edit="alert_enabled" data-idx="${idx}" ${a.enabled !== false ? 'checked' : ''} />
                 <span class="slider"></span>
@@ -1044,19 +1110,19 @@
           </div>
           <div class="editor-grid">
             <div class="field">
-              <label>价格上限 ≥ ${q && q.valid ? `(现价 ${escapeHtml(q.price_text)})` : ''}</label>
+              <label>${isCnTotal ? '成交额上限(亿) ≥' : '价格上限 ≥'} ${q && q.valid ? `(当前 ${escapeHtml(isCnTotal ? (q.amount_text || '') : q.price_text)})` : ''}</label>
               <input class="input" type="number" step="any" data-edit="price_high" data-idx="${idx}" value="${a.price_high ?? ''}" placeholder="留空不限制" />
             </div>
             <div class="field">
-              <label>价格下限 ≤</label>
+              <label>${isCnTotal ? '成交额下限(亿) ≤' : '价格下限 ≤'}</label>
               <input class="input" type="number" step="any" data-edit="price_low" data-idx="${idx}" value="${a.price_low ?? ''}" placeholder="留空不限制" />
             </div>
             <div class="field">
-              <label>涨幅(%) ≥（步进 0.5，如 3 表示 +3%）</label>
+              <label>${isCnTotal ? '放量(%) ≥（较昨日同时刻）' : '涨幅(%) ≥（步进 0.5，如 3 表示 +3%）'}</label>
               <input class="input" type="number" step="0.5" data-edit="change_pct_high" data-idx="${idx}" value="${a.change_pct_high ?? ''}" placeholder="留空不限制" />
             </div>
             <div class="field">
-              <label>跌幅(%) ≤（步进 0.5，如 -3 表示 -3%）</label>
+              <label>${isCnTotal ? '缩量(%) ≤（较昨日同时刻）' : '跌幅(%) ≤（步进 0.5，如 -3 表示 -3%）'}</label>
               <input class="input" type="number" step="0.5" data-edit="change_pct_low" data-idx="${idx}" value="${a.change_pct_low ?? ''}" placeholder="留空不限制" />
             </div>
           </div>
@@ -1070,6 +1136,7 @@
               <div class="watch-title-box">
                 <div class="watch-name">
                   <span>${escapeHtml(displayName)}</span>
+                  ${(isCnTotal || item.show_volume_row) ? '<span class="tag tag-vol">量能</span>' : ''}
                   ${hasRule ? '<span class="tag tag-alert">预警</span>' : ''}
                 </div>
                 <div class="watch-code">${escapeHtml(item.secid)}${escapeHtml(fullName)}</div>
@@ -1140,6 +1207,12 @@
 
         if (field === 'alias') {
           item.alias = el.value;
+          renderPreview();
+          return;
+        }
+        if (field === 'show_volume_row') {
+          item.show_volume_row = el.checked;
+          renderWatchList();
           renderPreview();
           return;
         }
@@ -1236,6 +1309,13 @@
 
   // 绑定固定 UI 事件
   document.getElementById('btnSearch').addEventListener('click', triggerSearch);
+  document.getElementById('btnAddCnTotal').addEventListener('click', () => {
+    if (!state.config.watchlist.some(w => w.secid === CN_TOTAL_SECID)) {
+      state.config.watchlist.unshift({ secid: CN_TOTAL_SECID, alias: '两市额', show_volume_row: false, alert: { enabled: true } });
+      renderWatchList();
+      renderPreview();
+    }
+  });
   document.getElementById('searchInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); triggerSearch(); }
     if (e.key === 'Escape') document.getElementById('searchDropdown').classList.remove('open');
@@ -1267,6 +1347,15 @@
     el.addEventListener('click', () => {
       state.config.refresh_schedule = Number(el.dataset.schedule);
       renderGlobalControls();
+    });
+  });
+
+  document.querySelectorAll('#volumeMetricSegment .seg-btn').forEach(el => {
+    el.addEventListener('click', () => {
+      state.config.volume_metric = Number(el.dataset.metric);
+      renderGlobalControls();
+      renderWatchList();
+      renderPreview();
     });
   });
 

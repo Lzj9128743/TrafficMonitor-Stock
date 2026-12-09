@@ -169,6 +169,20 @@ bool QuoteProvider::ParseEastMoneyBatchJson(
             if (TryGetDouble(item, "f3", pct)) q.change_pct = pct;
             double chg = 0.0;
             if (TryGetDouble(item, "f4", chg)) q.change = chg;
+            double vol = 0.0;
+            if (TryGetDouble(item, "f5", vol) && vol > 0.0) {
+                q.volume = vol;
+                q.has_volume = true;
+            }
+            double amt = 0.0;
+            if (TryGetDouble(item, "f6", amt) && amt > 0.0) {
+                q.amount = amt;
+                q.has_amount = true;
+            }
+            double vr = 0.0;
+            if (TryGetDouble(item, "f10", vr) && vr > 0.0) {
+                q.volume_ratio = vr;
+            }
 
             out_quotes[q.secid] = std::move(q);
         };
@@ -212,6 +226,170 @@ bool QuoteProvider::ParseEastMoneySearchJson(
     } catch (...) {
         return false;
     }
+}
+
+bool QuoteProvider::ParseEastMoneyTrends2Json(
+    const std::string& json_body,
+    const std::string& secid,
+    int64_t now_ms,
+    IntradayVolumeBaseline& out_baseline) {
+    out_baseline = IntradayVolumeBaseline{};
+    try {
+        json j = json::parse(json_body);
+        if (!j.contains("data") || !j["data"].is_object()) return false;
+        const auto& data = j["data"];
+        if (!data.contains("trends") || !data["trends"].is_array() || data["trends"].empty()) return false;
+
+        struct RawBar {
+            std::string date;
+            int hhmm = 0; // HH*60+MM
+            double vol = 0.0;
+            double amt = 0.0;
+        };
+
+        std::vector<RawBar> bars;
+        bars.reserve(data["trends"].size());
+        for (const auto& entry : data["trends"]) {
+            if (!entry.is_string()) continue;
+            auto parts = Split(entry.get<std::string>(), ',');
+            if (parts.size() < 7) continue;
+            auto dt = Split(parts[0], ' ');
+            if (dt.size() != 2) continue;
+            auto hm = Split(dt[1], ':');
+            if (hm.size() != 2) continue;
+            try {
+                RawBar b;
+                b.date = dt[0];
+                b.hhmm = std::stoi(hm[0]) * 60 + std::stoi(hm[1]);
+                b.vol = std::stod(parts[5]);
+                b.amt = std::stod(parts[6]);
+                bars.push_back(std::move(b));
+            } catch (...) {
+                continue;
+            }
+        }
+        if (bars.empty()) return false;
+
+        // 判断是否为跨午夜市场（美股：105./106./107. 或 100.NDX/DJI/SPX）
+        bool is_us = (secid.rfind("105.", 0) == 0 || secid.rfind("106.", 0) == 0 || secid.rfind("107.", 0) == 0);
+        out_baseline.is_overnight = is_us;
+
+        // 按交易会话切分昨日与今日：
+        // - 白盘市场：直接按日期字符串区分（第一天=昨日，最后一天=今日）
+        // - 跨午夜美股：按 18:00 归属到对应开盘日（00:00~17:59 归属前一日的夜盘会话）
+        auto session_key = [&](const RawBar& b) -> std::string {
+            if (!is_us) return b.date;
+            // 用 (日期, 是否>=18:00) 构造单调会话编号：在 bars 里只需检测时间大幅倒退即可切分会话
+            return b.date;
+        };
+        (void)session_key;
+
+        // 稳妥切分两个交易日会话：检测时间轴回绕（例如从 15:00 回到 09:30，或美股从 05:00 回到 22:30）
+        auto to_session_min = [&](int hhmm) -> int {
+            if (!is_us) return hhmm;
+            return (hhmm >= 18 * 60) ? (hhmm - 18 * 60) : (hhmm + 6 * 60);
+        };
+
+        std::vector<std::vector<RawBar>> sessions;
+        for (const auto& b : bars) {
+            if (sessions.empty()) {
+                sessions.push_back({b});
+                continue;
+            }
+            int prev_m = to_session_min(sessions.back().back().hhmm);
+            int cur_m = to_session_min(b.hhmm);
+            bool new_day = (!is_us && b.date != sessions.back().back().date) || (cur_m < prev_m);
+            if (new_day) {
+                sessions.push_back({b});
+            } else {
+                sessions.back().push_back(b);
+            }
+        }
+
+        if (sessions.empty()) return false;
+        // 若有 2 个及以上会话，取倒数第 2 个作为“昨日完整交易日”；若仅返回 1 个会话（如盘前尚未开盘），取该唯一会话
+        const auto& yest_session = (sessions.size() >= 2) ? sessions[sessions.size() - 2] : sessions.back();
+        out_baseline.yest_date = yest_session.front().date;
+        out_baseline.latest_date = sessions.back().back().date;
+        out_baseline.fetched_ms = now_ms;
+
+        double acc_vol = 0.0;
+        double acc_amt = 0.0;
+        for (const auto& b : yest_session) {
+            acc_vol += b.vol;
+            acc_amt += b.amt;
+            int sm = to_session_min(b.hhmm);
+            if (!out_baseline.session_mins.empty() && out_baseline.session_mins.back() == sm) {
+                out_baseline.cum_vol.back() = acc_vol;
+                out_baseline.cum_amt.back() = acc_amt;
+            } else {
+                out_baseline.session_mins.push_back(sm);
+                out_baseline.cum_vol.push_back(acc_vol);
+                out_baseline.cum_amt.push_back(acc_amt);
+            }
+        }
+        return out_baseline.Valid() && (acc_vol > 0.0 || acc_amt > 0.0);
+    } catch (...) {
+        return false;
+    }
+}
+
+bool QuoteProvider::FetchYesterdayBaseline(
+    const std::string& secid,
+    IntradayVolumeBaseline& out_baseline,
+    int timeout_ms) {
+    if (secid.empty() || secid == kSecidCnTotalTurnover) return false;
+    std::string url =
+        "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=" +
+        HttpClient::UrlEncode(secid) +
+        "&ndays=2&iscr=0&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58";
+    auto resp = HttpClient::Get(url, {{"Referer", "https://quote.eastmoney.com/"}}, timeout_ms);
+    if (!resp.ok) return false;
+    return ParseEastMoneyTrends2Json(resp.body, secid, NowMillis(), out_baseline);
+}
+
+IntradayVolumeBaseline QuoteProvider::MergeBaselines(
+    const IntradayVolumeBaseline& a,
+    const IntradayVolumeBaseline& b) {
+    if (!a.Valid()) return b;
+    if (!b.Valid()) return a;
+
+    IntradayVolumeBaseline out;
+    out.yest_date = a.yest_date;
+    out.latest_date = a.latest_date;
+    out.is_overnight = a.is_overnight;
+    out.fetched_ms = std::max(a.fetched_ms, b.fetched_ms);
+
+    // 归并两个已按分钟升序排列的累计曲线
+    size_t ia = 0, ib = 0;
+    double last_va = 0.0, last_aa = 0.0;
+    double last_vb = 0.0, last_ab = 0.0;
+    while (ia < a.session_mins.size() || ib < b.session_mins.size()) {
+        int m = 0;
+        if (ib >= b.session_mins.size() || (ia < a.session_mins.size() && a.session_mins[ia] < b.session_mins[ib])) {
+            m = a.session_mins[ia];
+            last_va = a.cum_vol[ia];
+            last_aa = a.cum_amt[ia];
+            ++ia;
+        } else if (ia >= a.session_mins.size() || b.session_mins[ib] < a.session_mins[ia]) {
+            m = b.session_mins[ib];
+            last_vb = b.cum_vol[ib];
+            last_ab = b.cum_amt[ib];
+            ++ib;
+        } else {
+            m = a.session_mins[ia];
+            last_va = a.cum_vol[ia];
+            last_aa = a.cum_amt[ia];
+            last_vb = b.cum_vol[ib];
+            last_ab = b.cum_amt[ib];
+            ++ia;
+            ++ib;
+        }
+        out.session_mins.push_back(m);
+        out.cum_vol.push_back(last_va + last_vb);
+        out.cum_amt.push_back(last_aa + last_ab);
+    }
+    return out;
 }
 
 bool QuoteProvider::ParseTencentSimpleResponse(
@@ -268,18 +446,36 @@ std::unordered_map<std::string, StockQuote> QuoteProvider::FetchQuotes(
     std::unordered_map<std::string, StockQuote> result;
     if (watchlist.empty()) return result;
 
-    // 1. 主源：东方财富单次批量接口
-    std::string secids;
-    for (size_t i = 0; i < watchlist.size(); ++i) {
-        if (watchlist[i].secid.empty()) continue;
-        if (!secids.empty()) secids += ",";
-        secids += watchlist[i].secid;
+    // 1. 主源：东方财富单次批量接口（含成交量 f5、成交额 f6、量比 f10）
+    bool need_cn_total = false;
+    std::vector<std::string> req_ids;
+    auto push_unique = [&](const std::string& id) {
+        if (id.empty()) return;
+        if (std::find(req_ids.begin(), req_ids.end(), id) == req_ids.end()) {
+            req_ids.push_back(id);
+        }
+    };
+
+    for (const auto& w : watchlist) {
+        if (w.secid == kSecidCnTotalTurnover) {
+            need_cn_total = true;
+            push_unique("1.000001");
+            push_unique("0.399001");
+        } else {
+            push_unique(w.secid);
+        }
     }
-    if (secids.empty()) return result;
+    if (req_ids.empty()) return result;
+
+    std::string secids;
+    for (size_t i = 0; i < req_ids.size(); ++i) {
+        if (i > 0) secids += ",";
+        secids += req_ids[i];
+    }
 
     const int64_t now_ms = NowMillis();
     std::string em_url =
-        "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f18&secids=" +
+        "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f5,f6,f10,f18&secids=" +
         HttpClient::UrlEncode(secids);
 
     auto em_resp = HttpClient::Get(
@@ -289,6 +485,28 @@ std::unordered_map<std::string, StockQuote> QuoteProvider::FetchQuotes(
 
     if (em_resp.ok) {
         ParseEastMoneyBatchJson(em_resp.body, now_ms, result);
+    }
+
+    // 合成内置「沪深两市总成交额/量」标的
+    if (need_cn_total) {
+        auto it_sh = result.find("1.000001");
+        auto it_sz = result.find("0.399001");
+        if (it_sh != result.end() && it_sz != result.end() && it_sh->second.valid && it_sz->second.valid) {
+            StockQuote tot;
+            tot.secid = kSecidCnTotalTurnover;
+            tot.code = "CN_AMT";
+            tot.name = "沪深两市成交额";
+            tot.volume = it_sh->second.volume + it_sz->second.volume;
+            tot.amount = it_sh->second.amount + it_sz->second.amount;
+            tot.has_volume = (tot.volume > 0.0);
+            tot.has_amount = (tot.amount > 0.0);
+            tot.price = tot.amount / 1e8; // 以“亿元”为数值基准，方便用户设成交额预警（如 ≥ 15000 亿）
+            tot.price_text = FormatCompactTurnover(tot.amount);
+            tot.valid = tot.has_amount || tot.has_volume;
+            tot.source = "composite";
+            tot.updated_ms = now_ms;
+            result[kSecidCnTotalTurnover] = std::move(tot);
+        }
     }
 
     // 2. 轻量降级备源：对主源缺失/失败的 A/港/美股尝试腾讯接口兜底
@@ -326,6 +544,17 @@ std::vector<SearchCandidate> QuoteProvider::SearchSymbols(
     std::string kw = Trim(keyword);
     if (kw.empty()) return out;
 
+    // 若关键词匹配“两市 / 成交额 / 成交量”，将内置特殊标的「沪深两市成交额」置顶方便一键添加
+    if (kw.find("两市") != std::string::npos || kw.find("成交") != std::string::npos ||
+        kw.find("量能") != std::string::npos || ToUpper(kw) == "CN_AMT") {
+        SearchCandidate cn;
+        cn.secid = kSecidCnTotalTurnover;
+        cn.code = "CN_AMT";
+        cn.name = "沪深两市成交额";
+        cn.market_type = "两市量能";
+        out.push_back(std::move(cn));
+    }
+
     std::string url =
         "https://searchapi.eastmoney.com/api/suggest/get?input=" +
         HttpClient::UrlEncode(kw) +
@@ -334,7 +563,9 @@ std::vector<SearchCandidate> QuoteProvider::SearchSymbols(
 
     auto resp = HttpClient::Get(url, {{"Referer", "https://quote.eastmoney.com/"}}, timeout_ms);
     if (resp.ok) {
-        ParseEastMoneySearchJson(resp.body, out);
+        std::vector<SearchCandidate> remote;
+        ParseEastMoneySearchJson(resp.body, remote);
+        for (auto& c : remote) out.push_back(std::move(c));
     }
     return out;
 }

@@ -123,7 +123,7 @@ void PopulateItemEditor(HWND hDlg, DialogContext* ctx, int index) {
     ctx->selected_index = index;
     const bool valid = (index >= 0 && index < static_cast<int>(ctx->draft.watchlist.size()));
     int controls[] = {
-        IDC_EDIT_ALIAS, IDC_CHECK_ITEM_ALERT, IDC_EDIT_PRICE_HIGH,
+        IDC_EDIT_ALIAS, IDC_CHECK_ITEM_VOL_ROW, IDC_CHECK_ITEM_ALERT, IDC_EDIT_PRICE_HIGH,
         IDC_EDIT_PRICE_LOW, IDC_EDIT_PCT_HIGH, IDC_EDIT_PCT_LOW, IDC_BTN_APPLY_ITEM
     };
     for (int id : controls) {
@@ -135,12 +135,16 @@ void PopulateItemEditor(HWND hDlg, DialogContext* ctx, int index) {
         SetDlgItemTextW(hDlg, IDC_EDIT_PRICE_LOW, L"");
         SetDlgItemTextW(hDlg, IDC_EDIT_PCT_HIGH, L"");
         SetDlgItemTextW(hDlg, IDC_EDIT_PCT_LOW, L"");
+        CheckDlgButton(hDlg, IDC_CHECK_ITEM_VOL_ROW, BST_UNCHECKED);
         CheckDlgButton(hDlg, IDC_CHECK_ITEM_ALERT, BST_UNCHECKED);
         return;
     }
 
     const auto& item = ctx->draft.watchlist[index];
+    const bool is_cn_total = (item.secid == kSecidCnTotalTurnover);
     SetDlgItemTextW(hDlg, IDC_EDIT_ALIAS, Utf8ToWide(item.alias).c_str());
+    CheckDlgButton(hDlg, IDC_CHECK_ITEM_VOL_ROW, (is_cn_total || item.show_volume_row) ? BST_CHECKED : BST_UNCHECKED);
+    EnableWindow(GetDlgItem(hDlg, IDC_CHECK_ITEM_VOL_ROW), is_cn_total ? FALSE : TRUE);
     CheckDlgButton(hDlg, IDC_CHECK_ITEM_ALERT, item.alert.enabled ? BST_CHECKED : BST_UNCHECKED);
     SetDlgItemTextW(hDlg, IDC_EDIT_PRICE_HIGH, FormatOptionalDouble(item.alert.price_high).c_str());
     SetDlgItemTextW(hDlg, IDC_EDIT_PRICE_LOW, FormatOptionalDouble(item.alert.price_low).c_str());
@@ -187,6 +191,9 @@ void ApplySelectedEditorToDraft(HWND hDlg, DialogContext* ctx) {
     if (ctx->selected_index < 0 || ctx->selected_index >= static_cast<int>(ctx->draft.watchlist.size())) return;
     auto& item = ctx->draft.watchlist[ctx->selected_index];
     item.alias = WideToUtf8(GetDlgItemString(hDlg, IDC_EDIT_ALIAS));
+    if (item.secid != kSecidCnTotalTurnover) {
+        item.show_volume_row = (IsDlgButtonChecked(hDlg, IDC_CHECK_ITEM_VOL_ROW) == BST_CHECKED);
+    }
     item.alert.enabled = (IsDlgButtonChecked(hDlg, IDC_CHECK_ITEM_ALERT) == BST_CHECKED);
     item.alert.price_high = ParseOptionalDouble(GetDlgItemString(hDlg, IDC_EDIT_PRICE_HIGH));
     item.alert.price_low = ParseOptionalDouble(GetDlgItemString(hDlg, IDC_EDIT_PRICE_LOW));
@@ -316,6 +323,12 @@ INT_PTR CALLBACK OptionsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lPara
         SendMessageW(rs, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"仅A股开盘期间刷新"));
         SendMessageW(rs, CB_SETCURSEL, static_cast<int>(ctx->draft.refresh_schedule), 0);
 
+        // 量能口径下拉框
+        HWND vm = GetDlgItem(hDlg, IDC_COMBO_VOLUME_METRIC);
+        SendMessageW(vm, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"成交额（亿/万）"));
+        SendMessageW(vm, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"成交量（手/股）"));
+        SendMessageW(vm, CB_SETCURSEL, static_cast<int>(ctx->draft.volume_metric), 0);
+
         SetDlgItemInt(hDlg, IDC_EDIT_REFRESH_SEC, ctx->draft.refresh_interval_sec, FALSE);
         SetDlgItemInt(hDlg, IDC_EDIT_ROTATE_SEC, ctx->draft.rotate_interval_sec, FALSE);
         CheckDlgButton(hDlg, IDC_CHECK_ALERT_FLASH, ctx->draft.alert_flash_enabled ? BST_CHECKED : BST_UNCHECKED);
@@ -349,6 +362,23 @@ INT_PTR CALLBACK OptionsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lPara
         case IDC_BTN_ADD_STOCK:
             DoAddStock(hDlg, ctx);
             return TRUE;
+
+        case IDC_BTN_ADD_CN_TOTAL: {
+            bool exists = false;
+            for (const auto& w : ctx->draft.watchlist) {
+                if (w.secid == kSecidCnTotalTurnover) { exists = true; break; }
+            }
+            if (!exists) {
+                WatchItem cn;
+                cn.secid = kSecidCnTotalTurnover;
+                cn.alias = "两市额";
+                ctx->draft.watchlist.insert(ctx->draft.watchlist.begin(), std::move(cn));
+                RefreshWatchListView(hDlg, ctx, 0);
+            } else {
+                MessageBoxW(hDlg, L"“两市额”已在自选列表中。", L"提示", MB_OK | MB_ICONINFORMATION);
+            }
+            return TRUE;
+        }
 
         case IDC_BTN_MOVE_UP:
             if (ctx->selected_index > 0 && ctx->selected_index < static_cast<int>(ctx->draft.watchlist.size())) {
@@ -421,9 +451,11 @@ INT_PTR CALLBACK OptionsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lPara
             LRESULT dm_sel = SendMessageW(GetDlgItem(hDlg, IDC_COMBO_DISPLAY_MODE), CB_GETCURSEL, 0, 0);
             LRESULT cs_sel = SendMessageW(GetDlgItem(hDlg, IDC_COMBO_COLOR_SCHEME), CB_GETCURSEL, 0, 0);
             LRESULT rs_sel = SendMessageW(GetDlgItem(hDlg, IDC_COMBO_REFRESH_SCHEDULE), CB_GETCURSEL, 0, 0);
+            LRESULT vm_sel = SendMessageW(GetDlgItem(hDlg, IDC_COMBO_VOLUME_METRIC), CB_GETCURSEL, 0, 0);
             if (dm_sel >= 0 && dm_sel <= 2) ctx->draft.display_mode = static_cast<DisplayMode>(dm_sel);
             if (cs_sel >= 0 && cs_sel <= 1) ctx->draft.color_scheme = static_cast<ColorScheme>(cs_sel);
             if (rs_sel >= 0 && rs_sel <= 1) ctx->draft.refresh_schedule = static_cast<RefreshSchedule>(rs_sel);
+            if (vm_sel >= 0 && vm_sel <= 1) ctx->draft.volume_metric = static_cast<VolumeMetric>(vm_sel);
 
             BOOL ok1 = FALSE, ok2 = FALSE;
             int ref_sec = static_cast<int>(GetDlgItemInt(hDlg, IDC_EDIT_REFRESH_SEC, &ok1, FALSE));

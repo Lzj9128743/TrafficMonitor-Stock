@@ -85,6 +85,7 @@ private:
 
 struct Palette {
     COLORREF name_color;
+    COLORREF vol_name_color; // 量能行名称色（橙黄色，一眼区分价格行与量能行）
     COLORREF price_color;
     COLORREF flat_color;
     COLORREF muted_color;
@@ -105,6 +106,7 @@ Palette MakePalette(bool dark_mode, const RenderSnapshot& snap) {
     COLORREF green_bg = RGB(22, 138, 72);
 
     p.name_color = dark_mode ? RGB(214, 218, 226) : RGB(56, 62, 72);
+    p.vol_name_color = dark_mode ? RGB(255, 183, 77) : RGB(217, 119, 6);
     p.price_color = dark_mode ? RGB(246, 248, 252) : RGB(20, 22, 26);
     p.flat_color = dark_mode ? RGB(196, 200, 208) : RGB(90, 96, 106);
     p.muted_color = dark_mode ? RGB(145, 150, 160) : RGB(122, 128, 138);
@@ -129,28 +131,75 @@ Palette MakePalette(bool dark_mode, const RenderSnapshot& snap) {
     return p;
 }
 
-COLORREF PickQuoteColor(const StockQuote& q, const Palette& pal) {
-    if (!q.valid) return pal.muted_color;
-    if (q.change_pct > 0.0001) return pal.up_color;
-    if (q.change_pct < -0.0001) return pal.down_color;
+COLORREF PickEntryPctColor(const DisplayQuote& dq, VolumeMetric vm, const Palette& pal) {
+    if (!dq.quote.valid) return pal.muted_color;
+    double pct = 0.0;
+    if (dq.is_volume_row) {
+        bool has = (vm == VolumeMetric::Volume) ? dq.quote.has_vol_delta : dq.quote.has_amt_delta;
+        if (!has) return pal.muted_color;
+        pct = (vm == VolumeMetric::Volume) ? dq.quote.vol_delta_pct : dq.quote.amt_delta_pct;
+    } else {
+        pct = dq.quote.change_pct;
+    }
+    if (pct > 0.0001) return pal.up_color;
+    if (pct < -0.0001) return pal.down_color;
     return pal.flat_color;
 }
 
-std::wstring GetShortLabel(const StockQuote& q, size_t max_chars = 5) {
+std::wstring GetEntryLabel(const DisplayQuote& dq, VolumeMetric vm, size_t max_chars = 5) {
+    const auto& q = dq.quote;
     std::string raw = !q.alias.empty() ? q.alias : (!q.name.empty() ? q.name : q.secid);
-    return Utf8ToWide(MakeCompactName(raw, max_chars));
+    if (!dq.is_volume_row) {
+        return Utf8ToWide(MakeCompactName(raw, max_chars));
+    }
+    // 内置“两市额”直接用其简称（未填简称时默认“两市额/两市量”）
+    if (q.secid == kSecidCnTotalTurnover) {
+        if (!q.alias.empty()) return Utf8ToWide(MakeCompactName(q.alias, max_chars));
+        return (vm == VolumeMetric::Volume) ? L"两市量" : L"两市额";
+    }
+    // 普通股的量能行：在简称后附加“额”或“量”，紧凑区分
+    std::string suffix = (vm == VolumeMetric::Volume) ? "量" : "额";
+    std::string base = MakeCompactName(raw, max_chars > 1 ? max_chars - 1 : 1);
+    return Utf8ToWide(base + suffix);
 }
 
-std::wstring GetPricePart(const StockQuote& q) {
-    return q.valid ? Utf8ToWide(FormatPriceText(q)) : L"--";
+std::wstring GetEntryMainValue(const DisplayQuote& dq, VolumeMetric vm) {
+    const auto& q = dq.quote;
+    if (!q.valid) return L"--";
+    if (!dq.is_volume_row) {
+        return Utf8ToWide(FormatPriceText(q));
+    }
+    if (vm == VolumeMetric::Volume) {
+        return q.has_volume ? Utf8ToWide(FormatCompactVolume(q.volume)) : L"--";
+    }
+    return q.has_amount ? Utf8ToWide(FormatCompactTurnover(q.amount)) : L"--";
 }
 
-std::wstring GetPctPart(const StockQuote& q, bool omit_percent) {
-    return q.valid ? Utf8ToWide(FormatCompactPct(q.change_pct, omit_percent)) : L"";
+std::wstring GetEntryPctPart(const DisplayQuote& dq, VolumeMetric vm, bool omit_percent) {
+    const auto& q = dq.quote;
+    if (!q.valid) return L"";
+    if (!dq.is_volume_row) {
+        return Utf8ToWide(FormatCompactPct(q.change_pct, omit_percent));
+    }
+    if (vm == VolumeMetric::Volume) {
+        return q.has_vol_delta ? Utf8ToWide(FormatCompactPct(q.vol_delta_pct, omit_percent)) : L"--";
+    }
+    return q.has_amt_delta ? Utf8ToWide(FormatCompactPct(q.amt_delta_pct, omit_percent)) : L"--";
 }
 
-// 按价格量级构造稳定等宽模板用于测宽，杜绝比例字体 1/8 差异及末尾 0 省略引起的任务栏宽度抖动
-std::wstring BuildStablePriceTemplate(const StockQuote& q) {
+// 按价格/量能量级构造稳定等宽模板用于测宽，杜绝比例字体 1/8 差异及末尾 0 省略引起的任务栏宽度抖动
+std::wstring BuildStableValueTemplate(const DisplayQuote& dq, VolumeMetric vm) {
+    const auto& q = dq.quote;
+    if (dq.is_volume_row) {
+        std::wstring actual = GetEntryMainValue(dq, vm);
+        if (actual == L"--") return L"8888亿";
+        // 以同量纲最大等宽占位，如 "8888亿" / "8.88万亿"
+        std::wstring tmpl;
+        tmpl.reserve(actual.size());
+        for (wchar_t ch : actual) tmpl.push_back((ch >= L'0' && ch <= L'9') ? L'8' : ch);
+        return (tmpl.size() < 5) ? L"8888亿" : tmpl;
+    }
+
     if (!q.valid) return L"8888.88";
     double ap = std::fabs(q.price);
     std::wstring tmpl = (ap >= 100000.0) ? L"888888.88"
@@ -160,7 +209,7 @@ std::wstring BuildStablePriceTemplate(const StockQuote& q) {
                       : (ap >= 10.0)     ? L"88.88"
                                          : L"8.888";
 
-    std::wstring raw = GetPricePart(q);
+    std::wstring raw = Utf8ToWide(FormatPriceText(q));
     if (raw.size() > tmpl.size()) {
         std::wstring wider;
         wider.reserve(raw.size());
@@ -189,18 +238,21 @@ struct ColumnMetrics {
 template <typename MeasureFn>
 ColumnMetrics ComputeColumns(const RenderSnapshot& snap, MeasureFn measure) {
     ColumnMetrics m{};
-    auto inspect_quote = [&](const StockQuote& q) {
-        m.name_w = std::max(m.name_w, measure(GetShortLabel(q, 5)));
-        m.price_w = std::max(m.price_w, measure(BuildStablePriceTemplate(q)));
-        if (q.valid && std::fabs(q.change_pct) >= 10.0) {
+    auto inspect_entry = [&](const DisplayQuote& dq) {
+        m.name_w = std::max(m.name_w, measure(GetEntryLabel(dq, snap.volume_metric, 5)));
+        m.price_w = std::max(m.price_w, measure(BuildStableValueTemplate(dq, snap.volume_metric)));
+        double pct = dq.is_volume_row
+            ? ((snap.volume_metric == VolumeMetric::Volume) ? dq.quote.vol_delta_pct : dq.quote.amt_delta_pct)
+            : dq.quote.change_pct;
+        if (dq.quote.valid && std::fabs(pct) >= 10.0) {
             m.pct_w = std::max(m.pct_w, measure(snap.compact_percent ? L"-88.88" : L"-88.88%"));
         }
     };
 
-    if (!snap.all_quotes.empty()) {
-        for (const auto& q : snap.all_quotes) inspect_quote(q);
+    if (!snap.all_entries.empty()) {
+        for (const auto& e : snap.all_entries) inspect_entry(e);
     } else {
-        for (const auto& dq : snap.visible_items) inspect_quote(dq.quote);
+        for (const auto& dq : snap.visible_items) inspect_entry(dq);
     }
 
     if (m.price_w == 0) m.price_w = measure(L"8888.88");
@@ -222,9 +274,9 @@ void DrawCompactLine(
         cv.FillRect(x, y, w, h, bg, 225);
     }
 
-    std::wstring label = GetShortLabel(dq.quote, 5);
-    std::wstring price = GetPricePart(dq.quote);
-    std::wstring pct = GetPctPart(dq.quote, snap.compact_percent);
+    std::wstring label = GetEntryLabel(dq, snap.volume_metric, 5);
+    std::wstring price = GetEntryMainValue(dq, snap.volume_metric);
+    std::wstring pct = GetEntryPctPart(dq, snap.volume_metric, snap.compact_percent);
 
     const int pad = 2;
     const int gap_mid = 4;
@@ -237,9 +289,10 @@ void DrawCompactLine(
     int price_w = std::min(rem_after_pct, cols.price_w + 1);
     int name_w = std::max(0, rem_after_pct - price_w - gap_left);
 
-    COLORREF name_col = flashing ? pal.alert_fg : pal.name_color;
+    COLORREF base_name_col = dq.is_volume_row ? pal.vol_name_color : pal.name_color;
+    COLORREF name_col = flashing ? pal.alert_fg : base_name_col;
     COLORREF price_col = flashing ? pal.alert_fg : (dq.quote.valid ? pal.price_color : pal.muted_color);
-    COLORREF pct_col = flashing ? pal.alert_fg : PickQuoteColor(dq.quote, pal);
+    COLORREF pct_col = flashing ? pal.alert_fg : PickEntryPctColor(dq, snap.volume_metric, pal);
 
     if (name_w >= 12) cv.DrawText(inner_x, y, name_w, h, label, name_col, TextAlign::Left);
     int price_x = inner_x + inner_w - pct_w - (pct_w > 0 ? gap_mid : 0) - price_w;
@@ -305,13 +358,14 @@ void DrawUnified(
         }
         int half = h / 2;
         int pad = 2;
-        std::wstring name = GetShortLabel(dq.quote, 5);
-        std::wstring price = GetPricePart(dq.quote);
-        std::wstring pct = GetPctPart(dq.quote, snap.compact_percent);
+        std::wstring name = GetEntryLabel(dq, snap.volume_metric, 5);
+        std::wstring price = GetEntryMainValue(dq, snap.volume_metric);
+        std::wstring pct = GetEntryPctPart(dq, snap.volume_metric, snap.compact_percent);
 
-        COLORREF name_col = flashing ? pal.alert_fg : pal.name_color;
+        COLORREF base_name_col = dq.is_volume_row ? pal.vol_name_color : pal.name_color;
+        COLORREF name_col = flashing ? pal.alert_fg : base_name_col;
         COLORREF price_col = flashing ? pal.alert_fg : (dq.quote.valid ? pal.price_color : pal.muted_color);
-        COLORREF pct_col = flashing ? pal.alert_fg : PickQuoteColor(dq.quote, pal);
+        COLORREF pct_col = flashing ? pal.alert_fg : PickEntryPctColor(dq, snap.volume_metric, pal);
         COLORREF idx_col = flashing ? pal.alert_fg : pal.muted_color;
 
         if (snap.total_count > 1) {

@@ -176,6 +176,14 @@ struct WebViewHostState {
             jq["price"] = dq.quote.price;
             jq["price_text"] = FormatPriceText(dq.quote);
             jq["change_pct"] = dq.quote.change_pct;
+            jq["has_amount"] = dq.quote.has_amount;
+            jq["has_volume"] = dq.quote.has_volume;
+            jq["amount_text"] = dq.quote.has_amount ? FormatCompactTurnover(dq.quote.amount) : "";
+            jq["volume_text"] = dq.quote.has_volume ? FormatCompactVolume(dq.quote.volume) : "";
+            jq["has_amt_delta"] = dq.quote.has_amt_delta;
+            jq["has_vol_delta"] = dq.quote.has_vol_delta;
+            jq["amt_delta_pct"] = dq.quote.amt_delta_pct;
+            jq["vol_delta_pct"] = dq.quote.vol_delta_pct;
             jq["valid"] = dq.quote.valid;
             jq["alert_triggered"] = dq.alert.triggered;
             jq["alert_reason"] = dq.alert.reason;

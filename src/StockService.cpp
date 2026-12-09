@@ -4,10 +4,23 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <sstream>
 #include <windows.h>
 
 namespace tmstock {
+
+namespace {
+
+std::string TodayBeijingKey() {
+    int y, mo, d, wd, h, mi, s;
+    GetCurrentBeijingTime(y, mo, d, wd, h, mi, s);
+    char buf[16]{};
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", y, mo, d);
+    return buf;
+}
+
+} // namespace
 
 StockService::StockService() {
     config_ = ConfigManager::CreateDefaultConfig();
@@ -24,7 +37,6 @@ void StockService::Start(const std::wstring& config_path) {
         config_path_ = config_path;
         if (!config_path_.empty()) {
             config_ = ConfigManager::Load(config_path_);
-            // 如果文件不存在，顺手落盘一份默认配置方便用户参考
             if (GetFileAttributesW(config_path_.c_str()) == INVALID_FILE_ATTRIBUTES) {
                 ConfigManager::Save(config_path_, config_);
             }
@@ -57,15 +69,63 @@ int StockService::GetPageStepLocked() const {
     return (config_.display_mode == DisplayMode::DoubleLineDual) ? 2 : 1;
 }
 
+std::vector<DisplayQuote> StockService::BuildScrollEntriesLocked(bool alerts_visible) const {
+    std::vector<DisplayQuote> entries;
+    entries.reserve(config_.watchlist.size() * 2);
+
+    for (const auto& watch : config_.watchlist) {
+        StockQuote q;
+        auto qit = quotes_.find(watch.secid);
+        if (qit != quotes_.end()) {
+            q = qit->second;
+        } else {
+            q.secid = watch.secid;
+            q.name = watch.alias.empty() ? watch.secid : watch.alias;
+            q.valid = false;
+        }
+        q.alias = watch.alias;
+
+        AlertState st;
+        auto ait = alerts_.find(watch.secid);
+        if (alerts_visible && ait != alerts_.end()) {
+            st = ait->second;
+        }
+
+        // 内置「沪深两市成交额」本身就是量能行
+        if (watch.secid == kSecidCnTotalTurnover) {
+            DisplayQuote dq;
+            dq.quote = std::move(q);
+            dq.alert = std::move(st);
+            dq.is_volume_row = true;
+            entries.push_back(std::move(dq));
+            continue;
+        }
+
+        // 普通标的：先放价格行
+        DisplayQuote price_row;
+        price_row.quote = q;
+        price_row.alert = st;
+        price_row.is_volume_row = false;
+        entries.push_back(std::move(price_row));
+
+        // 若单股开启“附带量能行”，紧跟一条同款三列的量能行参与逐条滚动
+        if (watch.show_volume_row) {
+            DisplayQuote vol_row;
+            vol_row.quote = std::move(q);
+            vol_row.is_volume_row = true;
+            entries.push_back(std::move(vol_row));
+        }
+    }
+    return entries;
+}
+
 void StockService::AdvanceRotationLocked(int delta) {
-    const size_t n = config_.watchlist.size();
+    const size_t n = BuildScrollEntriesLocked(false).size();
     const size_t visible_slots = static_cast<size_t>(GetPageStepLocked());
     if (n <= visible_slots) {
         rotation_index_ = 0;
         return;
     }
-    // 无论单行还是双行模式，均按逐条（步长 1）循环滚动：
-    // 例如 3 支股 [上证, 通信, 芯片] 双行依次展示：(上证,通信) -> (通信,芯片) -> (芯片,上证)
     if (delta > 0) {
         rotation_index_ = (rotation_index_ + 1) % n;
     } else if (delta < 0) {
@@ -85,11 +145,45 @@ bool StockService::HasActiveAlertLocked() const {
     return false;
 }
 
+void StockService::RecomputeVolumeDeltasLocked() {
+    int y, mo, d, wd, h, mi, s;
+    GetCurrentBeijingTime(y, mo, d, wd, h, mi, s);
+
+    for (auto& kv : quotes_) {
+        StockQuote& q = kv.second;
+        if (!q.valid) continue;
+        auto bit = baselines_.find(q.secid);
+        if (bit == baselines_.end() || !bit->second.Valid()) continue;
+
+        double yest_vol = 0.0, yest_amt = 0.0;
+        if (!InterpolateBaselineAtBeijingTime(bit->second, h, mi, s, yest_vol, yest_amt)) continue;
+
+        if (q.has_volume && yest_vol > 0.0) {
+            q.vol_delta_pct = ((q.volume - yest_vol) / yest_vol) * 100.0;
+            q.has_vol_delta = true;
+        }
+        if (q.has_amount && yest_amt > 0.0) {
+            q.amt_delta_pct = ((q.amount - yest_amt) / yest_amt) * 100.0;
+            q.has_amt_delta = true;
+        }
+
+        // 对内置「两市额」，同步将 change_pct 映射为当前量能口径的较昨日同时刻增减%，支持直接设放缩量预警
+        if (q.secid == kSecidCnTotalTurnover) {
+            if (config_.volume_metric == VolumeMetric::Volume && q.has_vol_delta) {
+                q.change_pct = q.vol_delta_pct;
+            } else if (q.has_amt_delta) {
+                q.change_pct = q.amt_delta_pct;
+            }
+        }
+    }
+}
+
 void StockService::OnTick(uint64_t now_tick_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (config_.pause_rotation) return;
+    const size_t total = BuildScrollEntriesLocked(false).size();
     const int step = GetPageStepLocked();
-    if (config_.watchlist.size() <= static_cast<size_t>(step)) return;
+    if (total <= static_cast<size_t>(step)) return;
 
     const uint64_t interval_ms = static_cast<uint64_t>(config_.rotate_interval_sec) * 1000ULL;
     if (last_rotate_tick_ms_ == 0) {
@@ -104,10 +198,12 @@ void StockService::OnTick(uint64_t now_tick_ms) {
 
 RenderSnapshot StockService::GetRenderSnapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    RenderSnapshot snap;
     const bool alerts_visible = ShouldDisplayAlerts(config_.refresh_schedule, IsNowAShareTradingTime());
+
+    RenderSnapshot snap;
     snap.display_mode = config_.display_mode;
     snap.color_scheme = config_.color_scheme;
+    snap.volume_metric = config_.volume_metric;
     snap.alert_flash_enabled = config_.alert_flash_enabled && alerts_visible;
     snap.pause_rotation = config_.pause_rotation;
     snap.compact_percent = config_.compact_percent;
@@ -116,55 +212,23 @@ RenderSnapshot StockService::GetRenderSnapshot() const {
     snap.has_theme_color = has_theme_color_;
     snap.theme_color = theme_color_;
     snap.config_version = config_version_;
-    snap.total_count = config_.watchlist.size();
     snap.loading = !first_fetch_done_ && quotes_.empty();
     snap.any_active_alert = alerts_visible && HasActiveAlertLocked();
 
-    if (config_.watchlist.empty()) return snap;
+    auto entries = BuildScrollEntriesLocked(alerts_visible);
+    snap.total_count = entries.size();
+    if (entries.empty()) return snap;
 
-    snap.all_quotes.reserve(config_.watchlist.size());
-    for (const auto& watch : config_.watchlist) {
-        StockQuote sq;
-        auto qit = quotes_.find(watch.secid);
-        if (qit != quotes_.end()) {
-            sq = qit->second;
-        } else {
-            sq.secid = watch.secid;
-            sq.name = watch.alias.empty() ? watch.secid : watch.alias;
-            sq.valid = false;
-        }
-        sq.alias = watch.alias;
-        snap.all_quotes.push_back(std::move(sq));
-    }
-
-    const size_t n = config_.watchlist.size();
+    const size_t n = entries.size();
     const size_t start = (rotation_index_ < n) ? rotation_index_ : 0;
     snap.page_index = start;
 
     const size_t slots = (config_.display_mode == DisplayMode::DoubleLineDual) ? 2 : 1;
     const size_t count = std::min(slots, n);
-
     for (size_t i = 0; i < count; ++i) {
-        size_t idx = (start + i) % n;
-        // 避免最后奇数页重复显示同一只股票：如总数3只，第二页(start=2)可循环补第0只，让双行始终饱满
-        const auto& watch = config_.watchlist[idx];
-        DisplayQuote dq;
-        auto qit = quotes_.find(watch.secid);
-        if (qit != quotes_.end()) {
-            dq.quote = qit->second;
-        } else {
-            dq.quote.secid = watch.secid;
-            dq.quote.name = watch.alias.empty() ? watch.secid : watch.alias;
-            dq.quote.valid = false;
-        }
-        dq.quote.alias = watch.alias;
-
-        auto ait = alerts_.find(watch.secid);
-        if (alerts_visible && ait != alerts_.end()) {
-            dq.alert = ait->second;
-        }
-        snap.visible_items.push_back(std::move(dq));
+        snap.visible_items.push_back(entries[(start + i) % n]);
     }
+    snap.all_entries = std::move(entries);
     return snap;
 }
 
@@ -183,6 +247,7 @@ std::vector<DisplayQuote> StockService::GetAllDisplayQuotes() const {
             dq.quote.valid = false;
         }
         dq.quote.alias = watch.alias;
+        dq.is_volume_row = (watch.secid == kSecidCnTotalTurnover);
         auto ait = alerts_.find(watch.secid);
         if (ait != alerts_.end()) {
             dq.alert = ait->second;
@@ -200,6 +265,7 @@ std::wstring StockService::BuildTooltipText() const {
 
     const bool in_ashare_trading = IsNowAShareTradingTime();
     const bool alerts_visible = ShouldDisplayAlerts(config_.refresh_schedule, in_ashare_trading);
+    const bool use_vol = (config_.volume_metric == VolumeMetric::Volume);
 
     std::ostringstream oss;
     oss << "全球实时行情";
@@ -226,14 +292,30 @@ std::wstring StockService::BuildTooltipText() const {
         oss << label << ": ";
 
         if (qit != quotes_.end() && qit->second.valid) {
-            oss << FormatPriceText(qit->second)
-                << "  " << FormatCompactPct(qit->second.change_pct);
+            const auto& q = qit->second;
+            if (watch.secid == kSecidCnTotalTurnover) {
+                std::string val = use_vol
+                    ? (q.has_volume ? FormatCompactVolume(q.volume) : "--")
+                    : (q.has_amount ? FormatCompactTurnover(q.amount) : "--");
+                oss << val;
+                if (use_vol && q.has_vol_delta) oss << "  (较昨同时 " << FormatCompactPct(q.vol_delta_pct) << ")";
+                else if (!use_vol && q.has_amt_delta) oss << "  (较昨同时 " << FormatCompactPct(q.amt_delta_pct) << ")";
+            } else {
+                oss << FormatPriceText(q) << "  " << FormatCompactPct(q.change_pct);
+                if (use_vol && q.has_volume) {
+                    oss << "  | 量 " << FormatCompactVolume(q.volume);
+                    if (q.has_vol_delta) oss << " (" << FormatCompactPct(q.vol_delta_pct) << ")";
+                } else if (!use_vol && q.has_amount) {
+                    oss << "  | 额 " << FormatCompactTurnover(q.amount);
+                    if (q.has_amt_delta) oss << " (" << FormatCompactPct(q.amt_delta_pct) << ")";
+                }
+            }
         } else {
             oss << "--";
         }
 
         if (alerts_visible && ait != alerts_.end() && ait->second.triggered && !ait->second.reason.empty()) {
-            oss << "  (" << ait->second.reason << ")";
+            oss << "  [" << ait->second.reason << "]";
         }
         if (i + 1 < config_.watchlist.size()) oss << "\n";
     }
@@ -255,9 +337,11 @@ void StockService::UpdateConfig(const PluginConfig& new_config, bool save_to_dis
         const bool mode_changed = (config_.display_mode != clean.display_mode);
         config_ = clean;
         ++config_version_;
-        if (mode_changed || rotation_index_ >= config_.watchlist.size()) {
+        const size_t entry_count = BuildScrollEntriesLocked(false).size();
+        if (mode_changed || rotation_index_ >= entry_count) {
             rotation_index_ = 0;
         }
+        RecomputeVolumeDeltasLocked();
         alert_engine_.Reset();
         alerts_ = alert_engine_.EvaluateAll(config_.watchlist, quotes_);
         path_copy = config_path_;
@@ -327,12 +411,78 @@ void StockService::ApplyFetchedQuotesForTest(const std::unordered_map<std::strin
         quotes_[kv.first] = kv.second;
     }
     first_fetch_done_ = true;
+    RecomputeVolumeDeltasLocked();
     alerts_ = alert_engine_.EvaluateAll(config_.watchlist, quotes_);
+}
+
+void StockService::RefreshMissingBaselines(const std::vector<WatchItem>& watchlist) {
+    const std::string today_key = TodayBeijingKey();
+    std::vector<std::string> pending;
+    bool need_cn_merge = false;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (baseline_day_key_ != today_key) {
+            baselines_.clear();
+            baseline_attempted_.clear();
+            baseline_day_key_ = today_key;
+        }
+
+        auto enqueue_if_needed = [&](const std::string& id) {
+            if (id.empty()) return;
+            if (baselines_.count(id) || baseline_attempted_.count(id)) return;
+            if (std::find(pending.begin(), pending.end(), id) == pending.end()) {
+                pending.push_back(id);
+            }
+        };
+
+        for (const auto& w : watchlist) {
+            if (w.secid == kSecidCnTotalTurnover) {
+                need_cn_merge = !baselines_.count(kSecidCnTotalTurnover);
+                enqueue_if_needed("1.000001");
+                enqueue_if_needed("0.399001");
+            } else {
+                // 跳过本身大概率无成交量的日经等，仍允许尝试一次并由 baseline_attempted_ 记账避免重复请求
+                enqueue_if_needed(w.secid);
+            }
+        }
+    }
+
+    // 每次循环最多补充 3 个昨日分时基线，确保首次启动行情秒出、不阻塞实时刷新
+    size_t limit = std::min<size_t>(pending.size(), 3);
+    bool updated_any = false;
+    for (size_t i = 0; i < limit; ++i) {
+        const std::string& sid = pending[i];
+        IntradayVolumeBaseline bl;
+        bool ok = QuoteProvider::FetchYesterdayBaseline(sid, bl, 5000);
+        std::lock_guard<std::mutex> lock(mutex_);
+        baseline_attempted_.insert(sid);
+        if (ok) {
+            baselines_[sid] = std::move(bl);
+            updated_any = true;
+        }
+    }
+
+    if (need_cn_merge) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it_sh = baselines_.find("1.000001");
+        auto it_sz = baselines_.find("0.399001");
+        if (it_sh != baselines_.end() && it_sz != baselines_.end() && it_sh->second.Valid() && it_sz->second.Valid()) {
+            baselines_[kSecidCnTotalTurnover] = QuoteProvider::MergeBaselines(it_sh->second, it_sz->second);
+            updated_any = true;
+        }
+    }
+
+    if (updated_any) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        RecomputeVolumeDeltasLocked();
+        alerts_ = alert_engine_.EvaluateAll(config_.watchlist, quotes_);
+    }
 }
 
 void StockService::WorkerLoop() {
     int consecutive_failures = 0;
-    bool force_fetch_once = true; // 首次启动、修改配置或点击“立即刷新”时，即使休市也拉取一次收盘数据
+    bool force_fetch_once = true;
 
     while (true) {
         std::vector<WatchItem> watchlist_copy;
@@ -354,12 +504,17 @@ void StockService::WorkerLoop() {
             auto fetched = QuoteProvider::FetchQuotes(watchlist_copy, 5000);
             if (!fetched.empty()) {
                 consecutive_failures = 0;
-                std::lock_guard<std::mutex> lock(mutex_);
-                for (const auto& kv : fetched) {
-                    quotes_[kv.first] = kv.second;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    for (const auto& kv : fetched) {
+                        quotes_[kv.first] = kv.second;
+                    }
+                    first_fetch_done_ = true;
+                    RecomputeVolumeDeltasLocked();
+                    alerts_ = alert_engine_.EvaluateAll(config_.watchlist, quotes_);
                 }
-                first_fetch_done_ = true;
-                alerts_ = alert_engine_.EvaluateAll(config_.watchlist, quotes_);
+                // 异步补全当日缺失的昨日分时基线（每天仅需 1 次）
+                RefreshMissingBaselines(watchlist_copy);
             } else {
                 ++consecutive_failures;
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -367,7 +522,6 @@ void StockService::WorkerLoop() {
             }
         }
 
-        // 休市静默期按 30 秒轻量检查是否开盘；正常时段按用户设定刷新间隔（失败时指数退避）
         int wait_sec = refresh_sec;
         if (!in_trading_window) {
             wait_sec = 30;

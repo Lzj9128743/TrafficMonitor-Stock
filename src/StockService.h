@@ -9,17 +9,19 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace tmstock {
 
 struct RenderSnapshot {
-    std::vector<DisplayQuote> visible_items; // 当前帧展示的 1 只或 2 只股票
-    std::vector<StockQuote> all_quotes;      // 全列表快照（用于稳定动态测宽，防截断且翻页不抖动）
+    std::vector<DisplayQuote> visible_items; // 当前帧展示的 1 条或 2 条（含价格行或量能行）
+    std::vector<DisplayQuote> all_entries;   // 全部展开后的滚动条目（用于稳定动态测宽，防截断且零抖动）
     size_t page_index = 0;                   // 当前起始索引
-    size_t total_count = 0;                  // 总自选股数量
+    size_t total_count = 0;                  // 滚动条目总数
     DisplayMode display_mode = DisplayMode::DoubleLineDual;
     ColorScheme color_scheme = ColorScheme::ChinaRedUp;
+    VolumeMetric volume_metric = VolumeMetric::Amount;
     bool alert_flash_enabled = true;
     bool pause_rotation = false;
     bool compact_percent = false;
@@ -75,6 +77,9 @@ public:
 
 private:
     void WorkerLoop();
+    void RefreshMissingBaselines(const std::vector<WatchItem>& watchlist);
+    void RecomputeVolumeDeltasLocked();
+    std::vector<DisplayQuote> BuildScrollEntriesLocked(bool alerts_visible) const;
     int GetPageStepLocked() const;
     void AdvanceRotationLocked(int delta);
     bool HasActiveAlertLocked() const;
@@ -84,6 +89,9 @@ private:
     PluginConfig config_;
     std::unordered_map<std::string, StockQuote> quotes_;
     std::unordered_map<std::string, AlertState> alerts_;
+    std::unordered_map<std::string, IntradayVolumeBaseline> baselines_;
+    std::unordered_set<std::string> baseline_attempted_;
+    std::string baseline_day_key_;
     AlertEngine alert_engine_;
 
     size_t rotation_index_ = 0;
