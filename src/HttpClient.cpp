@@ -65,7 +65,7 @@ HttpResponse HttpClient::Get(
     }
 
     WinHttpHandle session(WinHttpOpen(
-        L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) TrafficMonitorStock/1.0",
+        L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
@@ -96,7 +96,7 @@ HttpResponse HttpClient::Get(
     DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
     WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
 
-    std::wstring header_block;
+    std::wstring header_block = L"Accept: */*\r\nConnection: close\r\n";
     for (const auto& kv : headers) {
         header_block += Utf8ToWide(kv.first + ": " + kv.second + "\r\n");
     }

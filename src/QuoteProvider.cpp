@@ -344,6 +344,9 @@ bool QuoteProvider::FetchYesterdayBaseline(
         HttpClient::UrlEncode(secid) +
         "&ndays=2&iscr=0&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58";
     auto resp = HttpClient::Get(url, {{"Referer", "https://quote.eastmoney.com/"}}, timeout_ms);
+    if (!resp.ok) {
+        resp = HttpClient::Get(url, {{"Referer", "https://quote.eastmoney.com/"}}, timeout_ms);
+    }
     if (!resp.ok) return false;
     return ParseEastMoneyTrends2Json(resp.body, secid, NowMillis(), out_baseline);
 }
@@ -482,6 +485,13 @@ std::unordered_map<std::string, StockQuote> QuoteProvider::FetchQuotes(
         em_url,
         {{"Referer", "https://quote.eastmoney.com/"}},
         timeout_ms);
+    if (!em_resp.ok) {
+        // 偶发 TLS/连接重置时轻量重试 1 次，减少误降级
+        em_resp = HttpClient::Get(
+            em_url,
+            {{"Referer", "https://quote.eastmoney.com/"}},
+            timeout_ms);
+    }
 
     if (em_resp.ok) {
         ParseEastMoneyBatchJson(em_resp.body, now_ms, result);

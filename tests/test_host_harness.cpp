@@ -140,12 +140,13 @@ int main(int argc, char** argv) {
         return 4;
     }
 
-    // 等待后台线程完成首次实网行情拉取（最多 6 秒）
+    // 等待后台线程完成首次实网行情与昨日分时基线拉取（最多 8 秒）
     std::wstring tooltip;
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 16; ++i) {
         plugin->DataRequired();
         tooltip = plugin->GetTooltipInfo();
-        if (tooltip.find(L"上证") != std::wstring::npos && tooltip.find(L"%") != std::wstring::npos) {
+        if (tooltip.find(L"上证") != std::wstring::npos &&
+            tooltip.find(L"较昨同时") != std::wstring::npos) {
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(500));

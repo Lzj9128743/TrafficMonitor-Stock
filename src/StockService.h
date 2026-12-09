@@ -90,7 +90,7 @@ private:
     std::unordered_map<std::string, StockQuote> quotes_;
     std::unordered_map<std::string, AlertState> alerts_;
     std::unordered_map<std::string, IntradayVolumeBaseline> baselines_;
-    std::unordered_set<std::string> baseline_attempted_;
+    std::unordered_map<std::string, int> baseline_fail_counts_;
     std::string baseline_day_key_;
     AlertEngine alert_engine_;
 

@@ -424,42 +424,57 @@ void StockService::RefreshMissingBaselines(const std::vector<WatchItem>& watchli
         std::lock_guard<std::mutex> lock(mutex_);
         if (baseline_day_key_ != today_key) {
             baselines_.clear();
-            baseline_attempted_.clear();
+            baseline_fail_counts_.clear();
             baseline_day_key_ = today_key;
         }
 
         auto enqueue_if_needed = [&](const std::string& id) {
             if (id.empty()) return;
-            if (baselines_.count(id) || baseline_attempted_.count(id)) return;
+            if (baselines_.count(id)) return;
+            // 连续失败达 3 次（如本身无成交量的海外指数）当日不再重试，偶发网络抖动可自动恢复
+            auto fit = baseline_fail_counts_.find(id);
+            if (fit != baseline_fail_counts_.end() && fit->second >= 3) return;
             if (std::find(pending.begin(), pending.end(), id) == pending.end()) {
                 pending.push_back(id);
             }
         };
 
+        // 第一优先级：内置「两市额」和用户显式开启了量能行的标的
         for (const auto& w : watchlist) {
             if (w.secid == kSecidCnTotalTurnover) {
                 need_cn_merge = !baselines_.count(kSecidCnTotalTurnover);
                 enqueue_if_needed("1.000001");
                 enqueue_if_needed("0.399001");
-            } else {
-                // 跳过本身大概率无成交量的日经等，仍允许尝试一次并由 baseline_attempted_ 记账避免重复请求
+            } else if (w.show_volume_row) {
+                enqueue_if_needed(w.secid);
+            }
+        }
+        // 第二优先级：其余标的（用于 Tooltip 展示较昨日同时刻增减%）
+        for (const auto& w : watchlist) {
+            if (w.secid != kSecidCnTotalTurnover && !w.show_volume_row) {
                 enqueue_if_needed(w.secid);
             }
         }
     }
 
-    // 每次循环最多补充 3 个昨日分时基线，确保首次启动行情秒出、不阻塞实时刷新
     size_t limit = std::min<size_t>(pending.size(), 3);
     bool updated_any = false;
     for (size_t i = 0; i < limit; ++i) {
         const std::string& sid = pending[i];
         IntradayVolumeBaseline bl;
         bool ok = QuoteProvider::FetchYesterdayBaseline(sid, bl, 5000);
-        std::lock_guard<std::mutex> lock(mutex_);
-        baseline_attempted_.insert(sid);
-        if (ok) {
-            baselines_[sid] = std::move(bl);
-            updated_any = true;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (ok) {
+                baselines_[sid] = std::move(bl);
+                baseline_fail_counts_.erase(sid);
+                updated_any = true;
+            } else {
+                baseline_fail_counts_[sid] += 1;
+            }
+        }
+        if (i + 1 < limit) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
         }
     }
 
